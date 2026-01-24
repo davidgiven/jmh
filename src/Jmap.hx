@@ -2,6 +2,7 @@ import JmapApi.MailboxData;
 
 typedef Email = {
 	var id:String;
+	var messageId:String;
 	var mailboxIds:Array<String>;
 	var inReplyTo:String;
 	var references:Array<String>;
@@ -36,7 +37,7 @@ class Jmap {
 		}
 	}
 
-	public function getSkeletonEmail() {
+	public function getSkeletonEmail():Map<String, Email> {
 		var pageSize = api.getMaxObjectsInGet();
 		var position = 0;
 		var queryState = null;
@@ -44,7 +45,7 @@ class Jmap {
 		var ids = new Map<String, Email>();
 
 		while (true) {
-			var res = api.emailQueryGet(position, pageSize, ["mailboxIds", "inReplyTo", "references", "subject"], []);
+			var res = api.emailQueryGet(position, pageSize, ["mailboxIds", "messageId", "inReplyTo", "references", "subject"], []);
 			trace(res.method1.position, res.method1.total);
 			if ((queryState != null) && (queryState != res.method1.queryState)) {
 				trace("mail changed while downloading! restarting");
@@ -53,12 +54,20 @@ class Jmap {
 			}
 			queryState = res.method1.queryState;
 
-			for (email in res.method2.list)
-				ids[email.id] = email;
+			for (email in res.method2.list) {
+					var messageIds = email.messageId;
+					var messageId = (messageIds == null) ? null : messageIds[0];
+					if (messageId == null)
+						trace("message with id " + email.id + " has no messageId");
+					else
+						ids[messageId] = email;
+			}
 
 			if (res.method1.ids.length != pageSize)
 				break;
 			position += pageSize;
 		}
+
+		return ids;
 	}
 }
