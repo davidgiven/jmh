@@ -1,3 +1,13 @@
 --class-path src
 --dce full
+
+--each
+
+--interp
+--class-path tests
+--library utest
+--main Tests
+--debug
+--next
+
 --main Main

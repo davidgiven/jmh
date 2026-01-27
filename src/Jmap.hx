@@ -1,10 +1,11 @@
+import haxe.Json;
 import JmapApi.MailboxData;
 
 typedef Email = {
 	var id:String;
 	var messageId:String;
 	var mailboxIds:Array<String>;
-	var inReplyTo:String;
+	var inReplyTo:Array<String>;
 	var references:Array<String>;
 	var subject:String;
 };
@@ -58,7 +59,7 @@ class Jmap {
 					var messageIds = email.messageId;
 					var messageId = (messageIds == null) ? null : messageIds[0];
 					if (messageId == null)
-						trace("message with id " + email.id + " has no messageId");
+						messageId = "fake.jmap.message.id."+email.id;
 					else
 						ids[messageId] = email;
 			}

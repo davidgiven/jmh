@@ -4,6 +4,7 @@ import haxe.Json;
 import haxe.Serializer;
 import haxe.Unserializer;
 import sys.io.File;
+import Jmap.Email;
 
 class Main {
 	static public function main() {
@@ -16,9 +17,13 @@ class Main {
 		// var mail = jmap.getSkeletonEmail();
 
 		// trace("saving");
-		// sys.io.File.saveContent("out.json", Serializer.run(mail));
+		// sys.io.File.saveContent("out.dat", Serializer.run(mail));
 
 		trace("loading");
-		var mail:Map<String, Jmap.Email> = Unserializer.run(File.getContent("out.dat"));
+		var mail:Map<String, Email> = Unserializer.run(File.getContent("out.dat"));
+
+		var threads = Threader.run(mail);
+		for (id => thread in threads)
+			trace(id, " -> ", thread.messageIds.length);
 	}
 }
