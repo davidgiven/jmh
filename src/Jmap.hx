@@ -1,10 +1,11 @@
 import haxe.Json;
+import haxe.DynamicAccess;
 import JmapApi.MailboxData;
 
 typedef Email = {
 	var id:String;
 	var messageId:String;
-	var mailboxIds:Array<String>;
+	var mailboxIds:DynamicAccess<Bool>;
 	var inReplyTo:Array<String>;
 	var references:Array<String>;
 	var subject:String;
@@ -38,6 +39,14 @@ class Jmap {
 		}
 	}
 
+	public function getAllLabels():Map<String, MailboxData> {
+		return mailboxDatasByName;
+	}
+
+	public function getLabelByName(name:String):Null<MailboxData> {
+		return mailboxDatasByName[name];
+	}
+
 	public function getSkeletonEmail():Map<String, Email> {
 		var pageSize = api.getMaxObjectsInGet();
 		var position = 0;
@@ -56,12 +65,12 @@ class Jmap {
 			queryState = res.method1.queryState;
 
 			for (email in res.method2.list) {
-					var messageIds = email.messageId;
-					var messageId = (messageIds == null) ? null : messageIds[0];
-					if (messageId == null)
-						messageId = "fake.jmap.message.id."+email.id;
-					else
-						ids[messageId] = email;
+				var messageIds = email.messageId;
+				var messageId = (messageIds == null) ? null : messageIds[0];
+				if (messageId == null)
+					messageId = "fake.jmap.message.id." + email.id;
+				else
+					ids[messageId] = email;
 			}
 
 			if (res.method1.ids.length != pageSize)

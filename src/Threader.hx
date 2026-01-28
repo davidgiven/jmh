@@ -14,7 +14,7 @@ typedef Message = {
 }
 
 private function max(a, b) {
-	if (a>b)
+	if (a > b)
 		return a;
 	return b;
 }
@@ -48,23 +48,28 @@ class Threader {
 
 		var count = 0;
 		for (id => email in mail) {
+			id = id.toLowerCase();
 			var references:Array<String> = [];
 			if (email.references != null)
-				references = [for (ref in email.references) if (validMessageId(ref)) ref];
+				for (ref in email.references) {
+					ref = ref.toLowerCase();
+					if (validMessageId(ref))
+						references.push(ref);
+				}
 			if (email.inReplyTo != null) {
 				var c = email.inReplyTo[0];
-				if ((c != null) && validMessageId(c))
-					references.push(c);
+				if (c != null) {
+					c = c.toLowerCase();
+					if (validMessageId(c) && !references.contains(c))
+						references.push(c);
+				}
 			}
 			references.remove(id);
+			references.push(id);
 
 			var message = getMessage(id);
 			message.email = email;
 
-			var message = getMessage(id);
-			message.email = email;
-
-			if (references != null) {
 				var prev = null;
 				for (ref in references) {
 					var c = getMessage(ref);
@@ -72,7 +77,6 @@ class Threader {
 						c.parent = prev;
 					prev = c;
 				}
-			}
 
 			count++;
 		}
@@ -81,9 +85,8 @@ class Threader {
 		var threadById = new Map<String, Thread>();
 		var threadCount = 0;
 		for (id => message in idTable) {
-			if (message.parent == null)
-			{
-				threadById[id] = new Thread();
+			if (message.parent == null) {
+				threadById[id] = new Thread(id);
 				threadCount++;
 			}
 		}
@@ -103,7 +106,7 @@ class Threader {
 			maxThreadSize = max(maxThreadSize, thread.messageIds.length);
 
 		trace("found " + threadCount + " threads in " + count + " messages");
-		trace("longest thread is "+maxThreadSize);
+		trace("longest thread is " + maxThreadSize);
 		return threadById;
 	}
 

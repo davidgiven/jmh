@@ -1,5 +1,6 @@
 --class-path src
 --dce full
+--library thx.core
 
 --each
 
