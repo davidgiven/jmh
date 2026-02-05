@@ -12,39 +12,43 @@ class Main {
 		var sessionUrl = "https://api.fastmail.com/jmap/session";
 		var bearerId = "fmu1-5cce4054-e612734ea90f3a978b140b51d8499287-0-e30bd4457ca4e333b2761ac4ea493982";
 
-		trace("connecting");
-		var jmap = new Jmap(sessionUrl, bearerId);
+		var mailStore = new Mailstore("mail.db", sessionUrl, bearerId);
+		mailStore.sync();
 
-		var mail:Map<String, Email>;
-		if (false) {
-			trace("fetching headers");
-			mail = jmap.getSkeletonEmail();
+		// trace("connecting");
+		// var jmap = new Jmap(sessionUrl, bearerId);
 
-			trace("saving");
-			sys.io.File.saveContent("out.dat", Serializer.run(mail));
-		} else {
-			trace("loading");
-			mail = Unserializer.run(File.getContent("out.dat"));
-		}
+		// var mail:Map<String, Email>;
+		// if (false) {
+		// 	trace("fetching headers");
+		// 	mail = jmap.getSkeletonEmail();
 
-		var threadById = Threader.run(mail);
-		var threads:Map<Thread, Bool> = [for (id => thread in threadById) thread => true];
+		// 	trace("saving");
+		// 	sys.io.File.saveContent("out.dat", Serializer.run(mail));
+		// } else {
+		// 	trace("loading");
+		// 	mail = Unserializer.run(File.getContent("out.dat"));
+		// }
 
-		var selfLabelId = jmap.getLabelByName("Self").id;
-		var transientLabelId = jmap.getLabelByName("Transient").id;
+		// var threadById = Threader.run(mail);
+		// var threads:Map<Thread, Bool> = [for (id => thread in threadById) thread => true];
 
-		for (thread => _ in threads) {
-			var allLabels = Set.createString();
-			for (msgId in thread.messageIds) {
-				var email = mail[msgId];
-				if (email != null)
-					allLabels.pushMany(email.mailboxIds.keys());
-			}
+		// var selfLabelId = jmap.getLabelByName("Self").id;
+		// var transientLabelId = jmap.getLabelByName("Transient").id;
 
-			if (allLabels.exists(transientLabelId) && allLabels.exists(selfLabelId))
-			{
-			// This thread needs to have the Transient label stripped off.
-			}
-		}
+		// for (thread => _ in threads) {
+		// 	var allLabels = Set.createString();
+		// 	for (msgId in thread.messageIds) {
+		// 		var email = mail[msgId];
+		// 		if (email != null)
+		// 			allLabels.pushMany(email.mailboxIds.keys());
+		// 	}
+
+		// 	if (allLabels.exists(transientLabelId) && allLabels.exists(selfLabelId)) {
+		// 		// This thread needs to have the Transient label stripped off.
+		// 		var emailsInThread = [for (msgId in thread.messageIds) mail[msgId]];
+		// 		trace("marking messages non-transient", emailsInThread.length);
+		// 	}
+		// }
 	}
 }

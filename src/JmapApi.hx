@@ -24,6 +24,17 @@ typedef EmailQueryResponse = {
 	var position:Int;
 	var queryState:String;
 	var total:Null<Int>;
+	var limit:Null<Int>;
+};
+
+typedef EmailChangesResponse = {
+	var accountId:String;
+	var oldState:String;
+	var newState:String;
+	var hasMoreChanges:Bool;
+	var created:Array<String>;
+	var updated:Array<String>;
+	var destroyed:Array<String>;
 };
 
 typedef EmailGetResponse = {
@@ -58,6 +69,25 @@ typedef AccountMailCapabilities = {
 	var maxSizeAttachmentsPerEmail:Int;
 };
 
+typedef Address = {
+	var email:String;
+	var name:Null<String>;
+};
+
+class JmapException {
+	public var description:String;
+	public var type:String;
+
+	public function new(type:String, description:String) {
+		this.description = description;
+		this.type = type;
+	}
+
+	public function toString():String {
+		return 'JmapException(\'$type\', \'$description\')';
+	}
+}
+
 class JmapApi {
 	var emailQuerySortOptions:Array<String>;
 	var sessionUrl:String;
@@ -84,6 +114,13 @@ class JmapApi {
 		accountMailCapabilities = accountCapabilities["urn:ietf:params:jmap:mail"];
 	}
 
+	private function checkError(res:Dynamic) {
+		for (m in (res.methodResponses : Array<Dynamic>)) {
+			if (m[0] == "error")
+				throw new JmapException(m[1].type, m[1].description);
+		}
+	}
+
 	public function mailboxGet(properties:Null<Array<String>> = null):MailboxGetResponse {
 		var res = httpGet(session.apiUrl, {
 			"using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
@@ -105,6 +142,41 @@ class JmapApi {
 
 	public function getMaxObjectsInGet() {
 		return globalCoreCapabilities.maxObjectsInGet;
+	}
+
+	public function emailChanges(params:Dynamic):EmailChangesResponse {
+		params.accountId = accountId;
+
+		var res:Dynamic = httpGet(session.apiUrl, {
+			"using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+			methodCalls: [(["Email/changes", params, ""] : Array<Dynamic>)]
+		});
+		checkError(res);
+		return res.methodResponses[0][1];
+	}
+
+	public function emailQuery(params:Dynamic):EmailQueryResponse {
+		params.accountId = accountId;
+
+		var res:Dynamic = httpGet(session.apiUrl, {
+			"using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+			methodCalls: [(["Email/query", params, ""] : Array<Dynamic>),]
+		});
+
+		checkError(res);
+		return res.methodResponses[0][1];
+	}
+
+	public function emailGet(params:Dynamic):EmailGetResponse {
+		params.accountId = accountId;
+
+		var res:Dynamic = httpGet(session.apiUrl, {
+			"using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+			methodCalls: [(["Email/get", params, ""] : Array<Dynamic>),]
+		});
+
+		checkError(res);
+		return res.methodResponses[0][1];
 	}
 
 	public function emailQueryGet(position:Int, limit:Int, properties:Null<Array<String>> = null,
@@ -140,6 +212,7 @@ class JmapApi {
 			]
 		});
 
+		checkError(res);
 		return {
 			sessionState: res.sessionState,
 			method1: res.methodResponses[0][1],
