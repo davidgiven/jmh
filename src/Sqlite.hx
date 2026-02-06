@@ -204,6 +204,10 @@ class SqliteDatabase extends Finalizable {
 	public function executeSql(sql:String):Void {
 		sqlStatement(sql).executeStatement();
 	}
+
+    public function getLastInsertRowId():Int {
+        return untyped __cpp__("sqlite3_last_insert_rowid({0})", db);
+    }
 }
 
 @:include("sqlite3.h")

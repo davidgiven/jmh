@@ -1,6 +1,7 @@
 import Sqlite.SqliteDatabase;
 import JmapApi.JmapException;
 import JmapApi.Address;
+import haxe.DynamicAccess;
 import thx.Set;
 import haxe.Json;
 
@@ -56,7 +57,7 @@ class Mailstore {
 					.get("count")
 					.toInt();
 				var ids = db.sqlStatement("SELECT jmapId FROM messages WHERE downloaded = 0 LIMIT ?")
-					.bindInt(1, 10) // api.getMaxObjectsInGet())
+					.bindInt(1, Std.int(Math.min(1000, api.getMaxObjectsInGet())))
 					.executeQuery()
 					.map((i) -> i.get("jmapId").toString());
 				trace('$remaining/$total');
@@ -79,8 +80,11 @@ class Mailstore {
 						"subject",
 						"sentAt",
 						"headers",
+						"blobId",
+						"textBody",
+						"bodyValues",
 					],
-					bodyProperties: []
+					fetchTextBodyValues: true,
 				});
 
 				var addMessageStmt = db.sqlStatement('UPDATE messages SET 
@@ -91,23 +95,44 @@ class Mailstore {
 						subject = :subject,
 						sentAt = :sentAt,
 						headersJson = :headersJson,
+						blobId = :blobId,
+						textBody = :textBody,
 						downloaded = 1
 					WHERE
 						jmapId = :jmapId
 					');
 
-				function addAddresses(table:String, addresses:Null<Array<Address>>) {
-					var stmt = db.sqlStatement('INSERT OR REPLACE INTO addresses VALUES (NULL, :email, :name)');
+				function addAddresses(jmapId:String, table:String, addresses:Null<Array<Address>>) {
+					var addressInsertStmt = db.sqlStatement('INSERT INTO addresses (email, name) VALUES (:email, :name)
+						 ON CONFLICT(email) DO
+						 	UPDATE SET email = :email, name = :name
+						');
+					var mapInsertStmt = db.sqlStatement('INSERT INTO ${table}Map (jmapId, addressId)
+						 VALUES (:jmapId, :addressId)');
 					if (addresses != null)
 						for (address in addresses) {
-							stmt.reset()
+							addressInsertStmt.reset()
 								.bindStringNamed(":name", address.name)
 								.bindStringNamed(":email", address.email)
+								.executeQuery();
+							var addressId = db.getLastInsertRowId();
+							mapInsertStmt.reset()
+								.bindStringNamed(":jmapId", jmapId)
+								.bindIntNamed(":addressId", addressId)
 								.executeQuery();
 						}
 				}
 
 				for (message in res.list) {
+					var bodyValues:DynamicAccess<Dynamic> = message.bodyValues;
+					var bodyParts = [];
+					for (part in (message.textBody : Array<Dynamic>)) {
+						var value = bodyValues[part.partId]?.value;
+						if (value != null)
+							bodyParts.push(value);
+					}
+					var textBody = bodyParts.join("\n");
+
 					var messageId:String = message.messageId[0];
 					var res = addMessageStmt.reset()
 						.bindStringNamed(':messageId', messageId)
@@ -117,13 +142,15 @@ class Mailstore {
 						.bindStringNamed(':subject', message.subject)
 						.bindStringNamed(':sentAt', message.sentAt)
 						.bindStringNamed(':headersJson', Json.stringify(message.headers))
+						.bindStringNamed(':blobId', message.blobId)
+						.bindStringNamed(":textBody", textBody)
 						.bindStringNamed(':jmapId', message.id)
 						.executeSimpleQuery();
 
-					addAddresses("from", message.from);
-					addAddresses("to", message.to);
-					addAddresses("cc", message.cc);
-					addAddresses("bcc", message.bcc);
+					addAddresses(message.id, "from", message.from);
+					addAddresses(message.id, "to", message.to);
+					addAddresses(message.id, "cc", message.cc);
+					addAddresses(message.id, "bcc", message.bcc);
 				}
 			});
 
@@ -195,13 +222,10 @@ class Mailstore {
 					subject TEXT,
 					sentAt TEXT,
 					headersJson TEXT,
+					blobId TEXT,
+					blob BLOB,
+					textBody TEXT,
 					downloaded INTEGER DEFAULT 0
-				)
-            ');
-			db.executeSql('
-				CREATE VIRTUAL TABLE IF NOT EXISTS messageData USING FTS4(
-					subject TEXT,
-					body TEXT
 				)
             ');
 			db.executeSql('
@@ -219,6 +243,33 @@ class Mailstore {
             ');
 			db.executeSql('CREATE INDEX IF NOT EXISTS labelMapByMessage ON labelMap(jmapId)');
 			db.executeSql('CREATE INDEX IF NOT EXISTS labelMapByLabel ON labelMap(labelId)');
+
+			db.executeSql('
+				CREATE VIRTUAL TABLE IF NOT EXISTS messageText
+				 USING FTS4(content="messages", subject, textBody)
+			');
+			db.executeSql('
+				CREATE TRIGGER IF NOT EXISTS messageText_bu BEFORE UPDATE ON messages BEGIN
+					DELETE FROM messageText WHERE docid=old.rowid;
+				END
+			');
+			db.executeSql('
+				CREATE TRIGGER IF NOT EXISTS messageText_bd BEFORE DELETE ON messages BEGIN
+					DELETE FROM messageText WHERE docid=old.rowid;
+				END
+			');
+			db.executeSql('
+				CREATE TRIGGER IF NOT EXISTS messageText_au AFTER UPDATE ON messages BEGIN
+					INSERT INTO messageText (docid, subject, textBody)
+						VALUES (new.rowid, new.subject, new.textBody);
+				END
+			');
+			db.executeSql('
+				CREATE TRIGGER IF NOT EXISTS messageText_ai AFTER INSERT ON messages BEGIN
+					INSERT INTO messageText (docid, subject, textBody)
+						VALUES (new.rowid, new.subject, new.textBody);
+				END
+			');
 
 			db.executeSql('
 				CREATE TABLE IF NOT EXISTS addresses (
@@ -262,7 +313,9 @@ class Mailstore {
 			db.executeSql("COMMIT");
 			return result;
 		} catch (d) {
+			trace("caught exception from within SQL callback!");
 			db.executeSql("ROLLBACK");
+			trace(d);
 			throw d;
 		}
 	}

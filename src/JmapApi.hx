@@ -108,9 +108,11 @@ class JmapApi {
 		account = accounts[accountId];
 
 		var globalCapabilities:DynamicAccess<Dynamic> = session.capabilities;
+		trace("global capabilities", globalCapabilities);
 		globalCoreCapabilities = globalCapabilities["urn:ietf:params:jmap:core"];
 
 		var accountCapabilities:DynamicAccess<Dynamic> = account.accountCapabilities;
+		trace("account capabilities", accountCapabilities);
 		accountMailCapabilities = accountCapabilities["urn:ietf:params:jmap:mail"];
 	}
 
@@ -234,7 +236,7 @@ class JmapApi {
 		req.addHeader("Authorization", "Bearer " + apiKey);
 		req.addHeader("Accept", "application/json");
 		req.onError = function(msg) {
-			throw "http error";
+			throw 'http error: $msg';
 		};
 
 		if (jsonOut != null)
