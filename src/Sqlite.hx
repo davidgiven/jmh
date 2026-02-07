@@ -4,6 +4,8 @@ import cpp.Finalizable;
 import cpp.Pointer;
 import cpp.Reference;
 import haxe.ds.Vector;
+import haxe.io.Bytes;
+import haxe.Exception;
 
 @:include("sqlite3.h")
 @:native("sqlite3")
@@ -16,6 +18,12 @@ extern class RawSqliteStmt {}
 @:include("sqlite3.h")
 @:native("sqlite3_value")
 extern class RawSqliteValue {}
+
+class SqliteException extends Exception {
+	public function new(message:String, ?sqliteMessage:String) {
+		super('Sqlite exception: $message: $sqliteMessage');
+	}
+}
 
 @:include("sqlite3.h")
 class SqliteValue extends Finalizable {
@@ -108,17 +116,31 @@ class SqliteStatement extends Finalizable {
 		return bindString(getParameterName(param), value);
 	}
 
+	public function bindBlob(index:Int, value:Null<Bytes>):SqliteStatement {
+		if (value == null)
+			untyped __cpp__("sqlite3_bind_null({0}, {1})", stmt, index);
+		else {
+			var p = Pointer.ofArray(value.getData());
+			untyped __cpp__("sqlite3_bind_blob({0}, {1}, {2}, {3}, SQLITE_TRANSIENT)", stmt, index, p, value.length);
+		}
+		return this;
+	}
+
+	public function bindBlobNamed(param:String, value:Null<Bytes>):SqliteStatement {
+		return bindBlob(getParameterName(param), value);
+	}
+
 	private function getParameterName(param:String):Int {
 		var index:Int = untyped __cpp__("sqlite3_bind_parameter_index({0}, {1})", stmt, param);
 		if (index == 0)
-			throw 'Unknown SQLite parameter name \'$param\'';
+			throw new SqliteException('Unknown SQLite parameter name \'$param\'');
 		return index;
 	}
 
 	public function executeStatement():Void {
 		var e:Int = untyped __cpp__("sqlite3_step({0})", stmt);
 		if (e != Sqlite.DONE) {
-			throw 'Statement execution error $e: ${Sqlite.sqliteError(db)}';
+			throw new SqliteException('Statement execution error', Sqlite.sqliteError(db));
 		}
 	}
 
@@ -147,7 +169,7 @@ class SqliteStatement extends Finalizable {
 						return data;
 
 					default:
-						throw 'Cursor error $status';
+						throw new SqliteException('Cursor error', Sqlite.sqliteError(db));
 				}
 			}
 		};
@@ -205,9 +227,9 @@ class SqliteDatabase extends Finalizable {
 		sqlStatement(sql).executeStatement();
 	}
 
-    public function getLastInsertRowId():Int {
-        return untyped __cpp__("sqlite3_last_insert_rowid({0})", db);
-    }
+	public function getLastInsertRowId():Int {
+		return untyped __cpp__("sqlite3_last_insert_rowid({0})", db);
+	}
 }
 
 @:include("sqlite3.h")

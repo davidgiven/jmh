@@ -1,9 +1,14 @@
-import Sqlite.SqliteDatabase;
-import JmapApi.JmapException;
 import JmapApi.Address;
+import JmapApi.JmapException;
+import Sqlite.SqliteDatabase;
 import haxe.DynamicAccess;
-import thx.Set;
+import haxe.Exception;
 import haxe.Json;
+import haxe.zip.Compress;
+import thx.Set;
+import sys.thread.Deque;
+import sys.thread.FixedThreadPool;
+import sys.thread.Semaphore;
 
 using thx.Iterators;
 
@@ -23,15 +28,20 @@ class Mailstore {
 		trace('fetching list of new/changed messages');
 		try {
 			while (true) {
+				trace('syncToken = $syncToken');
 				var res = api.emailChanges({
 					sinceState: syncToken
 				});
 
 				withTransaction(() -> {
+					trace('new email: ${res.created.length}');
 					addEmails(res.created);
+					trace('deleted email: ${res.destroyed.length}');
 					deleteEmails(res.destroyed);
+					trace('changed email: ${res.updated.length}');
 					resyncEmails(res.updated);
 
+					syncToken = res.newState;
 					setVariable("syncToken", syncToken);
 				});
 
@@ -40,9 +50,37 @@ class Mailstore {
 			}
 		} catch (e:JmapException) {
 			if (e.type == "cannotCalculateChanges")
-				fullSync();
+				initialSync();
 		}
 
+		syncSkeletons();
+		syncBlobs();
+	}
+
+	private function initialSync() {
+		trace('full sync required');
+
+		var startState:String = api.emailGet({
+			ids: []
+		}).state;
+
+		var res = api.emailQuery({
+			position: 0,
+			collapseThreads: false,
+		});
+		if (res.limit != null)
+			throw "Partial response received in full sync --- this isn't supported yet";
+
+		withTransaction(() -> {
+			db.executeSql("DELETE FROM messages");
+			addEmails(res.ids);
+
+			setVariable("syncToken", startState);
+		});
+		trace('new emails = ${res.ids.length}');
+	}
+
+	private function syncSkeletons() {
 		trace('downloading messages');
 
 		while (true) {
@@ -57,7 +95,7 @@ class Mailstore {
 					.get("count")
 					.toInt();
 				var ids = db.sqlStatement("SELECT jmapId FROM messages WHERE downloaded = 0 LIMIT ?")
-					.bindInt(1, Std.int(Math.min(1000, api.getMaxObjectsInGet())))
+					.bindInt(1, api.getMaxObjectsInGet())
 					.executeQuery()
 					.map((i) -> i.get("jmapId").toString());
 				trace('$remaining/$total');
@@ -70,6 +108,7 @@ class Mailstore {
 					ids: ids,
 					properties: [
 						"messageId",
+						"mailboxIds",
 						"inReplyTo",
 						"references",
 						"sender",
@@ -92,14 +131,21 @@ class Mailstore {
 						senderJson = :senderJson,
 						inReplyToJson = :inReplyToJson,
 						referencesJson = :referencesJson,
-						subject = :subject,
 						sentAt = :sentAt,
 						headersJson = :headersJson,
 						blobId = :blobId,
-						textBody = :textBody,
 						downloaded = 1
 					WHERE
 						jmapId = :jmapId
+					');
+				var addMessageDataStmt = db.sqlStatement('INSERT OR REPLACE INTO messageText
+					(rowid, subject, textBody)
+					VALUES (
+						(SELECT rowId FROM messages WHERE jmapId = :jmapId),
+						:subject, :textBody)
+					');
+				var addLabelMapStmt = db.sqlStatement('
+					INSERT INTO labelMap (jmapId, labelId) VALUES (:jmapId, :labelId)
 					');
 
 				function addAddresses(jmapId:String, table:String, addresses:Null<Array<Address>>) {
@@ -133,24 +179,36 @@ class Mailstore {
 					}
 					var textBody = bodyParts.join("\n");
 
-					var messageId:String = message.messageId[0];
-					var res = addMessageStmt.reset()
+					var messageId:Null<String> = (message.messageId != null) ? message.messageId[0] : null;
+					if (messageId == null)
+						messageId = message.id;
+
+					addMessageStmt.reset()
 						.bindStringNamed(':messageId', messageId)
 						.bindStringNamed(':senderJson', Json.stringify(message.sender))
 						.bindStringNamed(':inReplyToJson', Json.stringify(message.inReplyTo))
 						.bindStringNamed(':referencesJson', Json.stringify(message.references))
-						.bindStringNamed(':subject', message.subject)
 						.bindStringNamed(':sentAt', message.sentAt)
 						.bindStringNamed(':headersJson', Json.stringify(message.headers))
 						.bindStringNamed(':blobId', message.blobId)
-						.bindStringNamed(":textBody", textBody)
 						.bindStringNamed(':jmapId', message.id)
-						.executeSimpleQuery();
+						.executeQuery();
+					addMessageDataStmt.reset()
+						.bindStringNamed(':jmapId', message.id)
+						.bindStringNamed(':subject', message.subject)
+						.bindStringNamed(":textBody", textBody)
+						.executeQuery();
 
 					addAddresses(message.id, "from", message.from);
 					addAddresses(message.id, "to", message.to);
 					addAddresses(message.id, "cc", message.cc);
 					addAddresses(message.id, "bcc", message.bcc);
+
+					for (mailboxId => _ in (message.mailboxIds : DynamicAccess<Dynamic>))
+						addLabelMapStmt.reset()
+							.bindStringNamed(":jmapId", message.id)
+							.bindStringNamed(":labelId", mailboxId)
+							.executeQuery();
 				}
 			});
 
@@ -159,26 +217,44 @@ class Mailstore {
 		}
 	}
 
-	private function fullSync() {
-		trace('full sync required');
+	private function syncBlobs() {
+		trace("syncing blobs");
 
-		var startState:String = api.emailGet({
-			ids: []
-		}).state;
+		var threadPool = new FixedThreadPool(20);
+		var sem = new Semaphore(0);
+		var count:Int = 0;
+		for (i in db.sqlStatement('SELECT jmapId, blobId FROM messages
+			 WHERE blobZ IS NULL
+			 ORDER BY sentAt DESC
+			').executeQuery()) {
+			var jmapId = i.get("jmapId").toString();
+			var blobId = i.get("blobId").toString();
 
-		var res = api.emailQuery({
-			position: 0,
-			collapseThreads: false,
-		});
-		if (res.limit != null)
-			throw "Partial response received in full sync --- this isn't supported yet";
+			threadPool.run(() -> {
+				try {
+					var blob = api.blobGet(blobId);
+					var blobz = Compress.run(blob, 9);
 
-		withTransaction(() -> {
-			db.executeSql("DELETE FROM messages");
-			addEmails(res.ids);
+					db.sqlStatement('UPDATE messages SET blobZ = :blobZ WHERE jmapId = :jmapId')
+						.bindStringNamed(":jmapId", jmapId)
+						.bindBlobNamed(":blobZ", blobz)
+						.executeQuery();
+					sem.release();
+				} catch (e:Exception) {
+					trace('download thread failed');
+					trace(e);
+					sem.release();
+					throw e;
+				}
+			});
+			count++;
+		}
 
-			setVariable("syncToken", startState);
-		});
+		for (i in 0...count) {
+			trace('downloaded $i/$count');
+			sem.acquire();
+		}
+		threadPool.shutdown();
 	}
 
 	private function addEmails(ids:Iterable<String>) {
@@ -214,20 +290,22 @@ class Mailstore {
 
 			db.executeSql('
 				CREATE TABLE IF NOT EXISTS messages (
-					jmapId TEXT PRIMARY KEY,
+				 	rowid INTEGER PRIMARY KEY,
+					jmapId TEXT UNIQUE NOT NULL,
 					messageId TEXT,
 					senderJson TEXT,
 					inReplyToJson TEXT,
 					referencesJson TEXT,
-					subject TEXT,
 					sentAt TEXT,
 					headersJson TEXT,
 					blobId TEXT,
-					blob BLOB,
-					textBody TEXT,
+					blobZ BLOB,
 					downloaded INTEGER DEFAULT 0
 				)
             ');
+			db.executeSql('CREATE INDEX IF NOT EXISTS messagesByJmapId ON messages(jmapId)');
+			db.executeSql('CREATE INDEX IF NOT EXISTS messagesByMessageId ON messages(messageId)');
+
 			db.executeSql('
 				CREATE TABLE IF NOT EXISTS labels (
 					labelId TEXT PRIMARY KEY,
@@ -235,9 +313,10 @@ class Mailstore {
 				)
             ');
 			db.executeSql('CREATE INDEX IF NOT EXISTS labelsByName ON labels(name)');
+
 			db.executeSql('
 				CREATE TABLE IF NOT EXISTS labelMap (
-					jmapId TEXT,
+					jmapId REFERENCES messages(jmapId) ON DELETE CASCADE,
 					labelId TEXT
 				)
             ');
@@ -246,34 +325,17 @@ class Mailstore {
 
 			db.executeSql('
 				CREATE VIRTUAL TABLE IF NOT EXISTS messageText
-				 USING FTS4(content="messages", subject, textBody)
-			');
-			db.executeSql('
-				CREATE TRIGGER IF NOT EXISTS messageText_bu BEFORE UPDATE ON messages BEGIN
-					DELETE FROM messageText WHERE docid=old.rowid;
-				END
+				 USING FTS4(subject, textBody)
 			');
 			db.executeSql('
 				CREATE TRIGGER IF NOT EXISTS messageText_bd BEFORE DELETE ON messages BEGIN
 					DELETE FROM messageText WHERE docid=old.rowid;
 				END
 			');
-			db.executeSql('
-				CREATE TRIGGER IF NOT EXISTS messageText_au AFTER UPDATE ON messages BEGIN
-					INSERT INTO messageText (docid, subject, textBody)
-						VALUES (new.rowid, new.subject, new.textBody);
-				END
-			');
-			db.executeSql('
-				CREATE TRIGGER IF NOT EXISTS messageText_ai AFTER INSERT ON messages BEGIN
-					INSERT INTO messageText (docid, subject, textBody)
-						VALUES (new.rowid, new.subject, new.textBody);
-				END
-			');
 
 			db.executeSql('
 				CREATE TABLE IF NOT EXISTS addresses (
-					addressId INTEGER PRIMARY KEY,
+					addressId INTEGER NOT NULL PRIMARY KEY,
 					email TEXT UNIQUE,
 					name NULLABLE TEXT
 				)
@@ -312,11 +374,12 @@ class Mailstore {
 			var result = callback();
 			db.executeSql("COMMIT");
 			return result;
-		} catch (d) {
+		} catch (e:Exception) {
 			trace("caught exception from within SQL callback!");
 			db.executeSql("ROLLBACK");
-			trace(d);
-			throw d;
+			trace(e);
+			trace(e.details());
+			throw e;
 		}
 	}
 }

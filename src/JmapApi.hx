@@ -1,7 +1,11 @@
 import haxe.Http;
 import haxe.DynamicAccess;
+import haxe.io.Bytes;
 import haxe.format.JsonPrinter;
 import haxe.format.JsonParser;
+import haxe.Exception;
+
+using StringTools;
 
 typedef MailboxData = {
 	var id:String;
@@ -74,23 +78,27 @@ typedef Address = {
 	var name:Null<String>;
 };
 
-class JmapException {
+class JmapException extends Exception {
 	public var description:String;
 	public var type:String;
 
 	public function new(type:String, description:String) {
+		super('JmapException: $type, $description');
 		this.description = description;
 		this.type = type;
 	}
+}
 
-	public function toString():String {
-		return 'JmapException(\'$type\', \'$description\')';
+class JmapHttpException extends Exception {
+	public function new(msg:String) {
+		super('JmapHttpException: $msg');
 	}
 }
 
 class JmapApi {
 	var emailQuerySortOptions:Array<String>;
 	var sessionUrl:String;
+	var blobUrl:String;
 	var apiKey:String;
 	var session:Dynamic;
 	var account:Dynamic;
@@ -103,6 +111,7 @@ class JmapApi {
 		this.apiKey = apiKey;
 
 		session = httpGet(sessionUrl);
+		blobUrl = session.downloadUrl;
 		var accounts:DynamicAccess<Dynamic> = session.accounts;
 		accountId = accounts.keys().iterator().next();
 		account = accounts[accountId];
@@ -222,6 +231,23 @@ class JmapApi {
 		};
 	}
 
+	public function blobGet(blobId:String):Bytes {
+		var url = blobUrl.replace("{accountId}", accountId)
+			.replace("{blobId}", blobId)
+			.replace("{name}", "bytes")
+			.replace("{type}", "application/octet-stream");
+
+		var req = new Http(url);
+		req.addHeader("Authorization", "Bearer " + apiKey);
+		req.addHeader("Accept", "application/octet-stream");
+		req.onError = function(msg) {
+			throw new JmapHttpException(msg);
+		};
+
+		req.request(false);
+		return req.responseBytes;
+	}
+
 	private function httpGet(url:String, jsonOut:Dynamic = null):Dynamic {
 		return http(false, url, jsonOut);
 	}
@@ -236,7 +262,7 @@ class JmapApi {
 		req.addHeader("Authorization", "Bearer " + apiKey);
 		req.addHeader("Accept", "application/json");
 		req.onError = function(msg) {
-			throw 'http error: $msg';
+			throw new JmapHttpException(msg);
 		};
 
 		if (jsonOut != null)
