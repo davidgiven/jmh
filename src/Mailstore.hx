@@ -95,7 +95,7 @@ class Mailstore {
 					.get("count")
 					.toInt();
 				var ids = db.sqlStatement("SELECT jmapId FROM messages WHERE downloaded = 0 LIMIT ?")
-					.bindInt(1, api.getMaxObjectsInGet())
+					.bindInt(1, 10) //api.getMaxObjectsInGet())
 					.executeQuery()
 					.map((i) -> i.get("jmapId").toString());
 				trace('$remaining/$total');
@@ -126,7 +126,8 @@ class Mailstore {
 					fetchTextBodyValues: true,
 				});
 
-				var addMessageStmt = db.sqlStatement('UPDATE messages SET 
+				var addMessageStmt = db.sqlStatement('
+					UPDATE messages SET 
 						messageId = :messageId,
 						senderJson = :senderJson,
 						inReplyToJson = :inReplyToJson,
@@ -138,8 +139,8 @@ class Mailstore {
 					WHERE
 						jmapId = :jmapId
 					');
-				var addMessageDataStmt = db.sqlStatement('INSERT OR REPLACE INTO messageText
-					(rowid, subject, textBody)
+				var addMessageDataStmt = db.sqlStatement('
+					INSERT OR REPLACE INTO messageText (rowid, subject, textBody)
 					VALUES (
 						(SELECT rowId FROM messages WHERE jmapId = :jmapId),
 						:subject, :textBody)
@@ -149,9 +150,10 @@ class Mailstore {
 					');
 
 				function addAddresses(jmapId:String, table:String, addresses:Null<Array<Address>>) {
-					var addressInsertStmt = db.sqlStatement('INSERT INTO addresses (email, name) VALUES (:email, :name)
-						 ON CONFLICT(email) DO
-						 	UPDATE SET email = :email, name = :name
+					var addressInsertStmt = db.sqlStatement('
+						INSERT INTO addresses (email, name) VALUES (:email, :name)
+						ON CONFLICT(email) DO
+							UPDATE SET email = :email, name = :name
 						');
 					var mapInsertStmt = db.sqlStatement('INSERT INTO ${table}Map (jmapId, addressId)
 						 VALUES (:jmapId, :addressId)');
@@ -160,12 +162,12 @@ class Mailstore {
 							addressInsertStmt.reset()
 								.bindStringNamed(":name", address.name)
 								.bindStringNamed(":email", address.email)
-								.executeQuery();
+								.executeStatement();
 							var addressId = db.getLastInsertRowId();
 							mapInsertStmt.reset()
 								.bindStringNamed(":jmapId", jmapId)
 								.bindIntNamed(":addressId", addressId)
-								.executeQuery();
+								.executeStatement();
 						}
 				}
 
@@ -192,12 +194,12 @@ class Mailstore {
 						.bindStringNamed(':headersJson', Json.stringify(message.headers))
 						.bindStringNamed(':blobId', message.blobId)
 						.bindStringNamed(':jmapId', message.id)
-						.executeQuery();
+						.executeStatement();
 					addMessageDataStmt.reset()
 						.bindStringNamed(':jmapId', message.id)
 						.bindStringNamed(':subject', message.subject)
 						.bindStringNamed(":textBody", textBody)
-						.executeQuery();
+						.executeStatement();
 
 					addAddresses(message.id, "from", message.from);
 					addAddresses(message.id, "to", message.to);
@@ -208,7 +210,7 @@ class Mailstore {
 						addLabelMapStmt.reset()
 							.bindStringNamed(":jmapId", message.id)
 							.bindStringNamed(":labelId", mailboxId)
-							.executeQuery();
+							.executeStatement();
 				}
 			});
 
@@ -220,7 +222,7 @@ class Mailstore {
 	private function syncBlobs() {
 		trace("syncing blobs");
 
-		var threadPool = new FixedThreadPool(20);
+		var threadPool = new FixedThreadPool(1);
 		var sem = new Semaphore(0);
 		var count:Int = 0;
 		for (i in db.sqlStatement('SELECT jmapId, blobId FROM messages
@@ -238,7 +240,7 @@ class Mailstore {
 					db.sqlStatement('UPDATE messages SET blobZ = :blobZ WHERE jmapId = :jmapId')
 						.bindStringNamed(":jmapId", jmapId)
 						.bindBlobNamed(":blobZ", blobz)
-						.executeQuery();
+						.executeStatement();
 					sem.release();
 				} catch (e:Exception) {
 					trace('download thread failed');
@@ -316,7 +318,7 @@ class Mailstore {
 
 			db.executeSql('
 				CREATE TABLE IF NOT EXISTS labelMap (
-					jmapId REFERENCES messages(jmapId) ON DELETE CASCADE,
+					jmapId REFERENCES messages(jmapId) ON DELETE CASCADE DEFERRABLE,
 					labelId TEXT
 				)
             ');
@@ -345,8 +347,8 @@ class Mailstore {
 			for (kind in ["from", "to", "cc", "bcc"]) {
 				db.executeSql('
 					CREATE TABLE IF NOT EXISTS ${kind}Map (
-						jmapId REFERENCES messages(jmapId) ON DELETE CASCADE,
-						addressId REFERENCES addresses(addressId) ON DELETE CASCADE
+						jmapId REFERENCES messages(jmapId) ON DELETE CASCADE DEFERRABLE,
+						addressId REFERENCES addresses(addressId) ON DELETE CASCADE DEFERRABLE
 					)
 				');
 				db.executeSql('CREATE INDEX IF NOT EXISTS ${kind}MapByJmapId ON ${kind}Map(jmapId)');
