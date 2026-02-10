@@ -38,12 +38,12 @@
                                       withParams:@{@"sinceState" : syncToken}];
 
                 [self withTransaction:^{
-                  [self addEmails:changesRes[@"created"]];
-                  [self deleteEmails:changesRes[@"destroyed"]];
-                  [self resyncEmails:changesRes[@"updated"]];
+                        [self addEmails:changesRes[@"created"]];
+                        [self deleteEmails:changesRes[@"destroyed"]];
+                        [self resyncEmails:changesRes[@"updated"]];
 
-                  syncToken = changesRes[@"newState"];
-                  [self setVariable:@"syncToken" toValue:syncToken];
+                        syncToken = changesRes[@"newState"];
+                        [self setVariable:@"syncToken" toValue:syncToken];
                 }];
 
                 if (![changesRes[@"hasMoreChanges"] boolValue])
@@ -80,10 +80,10 @@
     }
 
     [self withTransaction:^{
-      [db executeSql:@"DELETE FROM messages"];
-      [self addEmails:queryRes[@"ids"]];
+            [db executeSql:@"DELETE FROM messages"];
+            [self addEmails:queryRes[@"ids"]];
 
-      [self setVariable:@"syncToken" toValue:startState];
+            [self setVariable:@"syncToken" toValue:startState];
     }];
 }
 
@@ -124,150 +124,164 @@
         __block bool finished = false;
 
         [self withTransaction:^{
-          int totalCount =
-              [[db executeSimpleQuery:@"SELECT COUNT(*) FROM messages"] asInt];
-          int remainingCount = [[db executeSimpleQuery:
-                  @"SELECT COUNT(*) FROM messages WHERE downloaded = 0"] asInt];
+                int totalCount = [[db
+                    executeSimpleQuery:@"SELECT COUNT(*) FROM messages"] asInt];
+                int remainingCount = [[db executeSimpleQuery:
+                        @"SELECT COUNT(*) FROM messages WHERE downloaded = 0"]
+                    asInt];
 
-          SqliteStatement* getPendingStmt = [db sqlStatement:
-                  @"SELECT jmapId FROM messages WHERE downloaded = 0 LIMIT "
-                  @":limit"];
-          [getPendingStmt bindInt:@":limit"
-                          toValue:1000]; //[jmap maxObjectsInGet]];
-          OFMutableArray<OFString*>* pendingIds = [OFMutableArray array];
-          for (id i in [getPendingStmt executeQuery])
-              [pendingIds addObject:[i[@"jmapId"] asString]];
+                SqliteStatement* getPendingStmt = [db sqlStatement:
+                        @"SELECT jmapId FROM messages WHERE downloaded = 0 "
+                        @"LIMIT "
+                        @":limit"];
+                [getPendingStmt bindInt:@":limit"
+                                toValue:1000]; //[jmap maxObjectsInGet]];
+                OFMutableArray<OFString*>* pendingIds = [OFMutableArray array];
+                for (id i in [getPendingStmt executeQuery])
+                    [pendingIds addObject:[i[@"jmapId"] asString]];
 
-          OFLog(@"fetching %d/%d", remainingCount, totalCount);
-          if ([pendingIds count] == 0)
-          {
-              finished = true;
-              return;
-          }
-
-          id getRes = [jmap methodCall:@"Email/get"
-                            withParams:@{
-                                @"ids" : pendingIds,
-                                @"properties" : @[
-                                    @"messageId",
-                                    @"mailboxIds",
-                                    @"inReplyTo",
-                                    @"references",
-                                    @"sender",
-                                    @"from",
-                                    @"to",
-                                    @"cc",
-                                    @"bcc",
-                                    @"subject",
-                                    @"sentAt",
-                                    @"headers",
-                                    @"blobId",
-                                    @"textBody",
-                                    @"bodyValues",
-                                ],
-                                @"fetchTextBodyValues" : @true,
-                            }];
-
-          void (^addAddresses)(OFString* jmapId,
-              OFString* table,
-              OFArray<id>* addresses) = ^(OFString* jmapId,
-              OFString* table,
-              OFArray<id>* addresses) {
-            SqliteStatement* mapInsertStmt = [db sqlStatement:
-                    [OFString stringWithFormat:
-                            @"INSERT OR IGNORE INTO %@Map (jmapId, addressId) "
-                            @"VALUES (:jmapId,"
-                            @"  (SELECT addressId FROM addresses WHERE email = "
-                            @":email))",
-                        table]];
-
-            if ([addresses isNotNil])
-            {
-                for (id address in addresses)
+                OFLog(@"fetching %d/%d", remainingCount, totalCount);
+                if ([pendingIds count] == 0)
                 {
-                    OFString* email = address[@"email"];
-
-                    [addressInsertStmt reset];
-                    [addressInsertStmt bindString:@":name"
-                                          toValue:address[@"name"]];
-                    [addressInsertStmt bindString:@":email" toValue:email];
-                    [addressInsertStmt executeStatement];
-
-                    [mapInsertStmt reset];
-                    [mapInsertStmt bindString:@":jmapId" toValue:jmapId];
-                    [mapInsertStmt bindString:@":email" toValue:email];
-                    [mapInsertStmt executeStatement];
+                    finished = true;
+                    return;
                 }
-            }
-          };
 
-          for (id message in getRes[@"list"])
-          {
-              @autoreleasepool
-              {
-                  OFString* jmapId = message[@"id"];
+                id getRes = [jmap methodCall:@"Email/get"
+                                  withParams:@{
+                                      @"ids" : pendingIds,
+                                      @"properties" : @[
+                                          @"messageId",
+                                          @"mailboxIds",
+                                          @"inReplyTo",
+                                          @"references",
+                                          @"sender",
+                                          @"from",
+                                          @"to",
+                                          @"cc",
+                                          @"bcc",
+                                          @"subject",
+                                          @"sentAt",
+                                          @"headers",
+                                          @"blobId",
+                                          @"textBody",
+                                          @"bodyValues",
+                                      ],
+                                      @"fetchTextBodyValues" : @true,
+                                  }];
 
-                  id bodyValues = message[@"bodyValues"];
-                  OFMutableArray<OFString*>* bodyParts = [OFMutableArray array];
-                  for (id part in message[@"textBody"])
-                  {
-                      OFString* value = bodyValues[part[@"partId"]][@"value"];
-                      if ([value isNotNil])
-                          [bodyParts addObject:value];
-                  }
-                  OFString* textBody =
-                      [bodyParts componentsJoinedByString:@"\n"];
+                void (^addAddresses)(OFString* jmapId,
+                    OFString* table,
+                    OFArray<id>* addresses) = ^(OFString* jmapId,
+                    OFString* table,
+                    OFArray<id>* addresses) {
+                        SqliteStatement* mapInsertStmt = [db
+                            sqlStatement:[OFString stringWithFormat:
+                                                 @"INSERT OR IGNORE INTO %@Map "
+                                                 @"(jmapId, addressId) "
+                                                 @"VALUES (:jmapId,"
+                                                 @"  (SELECT addressId FROM "
+                                                 @"addresses WHERE email = "
+                                                 @":email))",
+                                             table]];
 
-                  OFString* messageId = nil;
-                  id messageIdContainer = message[@"messageId"];
-                  if ([messageIdContainer isNotNil])
-                      messageId = messageIdContainer[0];
-                  if (![messageId isNotNil])
-                      messageId = jmapId;
+                        if ([addresses isNotNil])
+                        {
+                            for (id address in addresses)
+                            {
+                                OFString* email = address[@"email"];
 
-                  [addMessageStmt reset];
-                  [addMessageStmt bindString:@":messageId" toValue:messageId];
-                  [addMessageStmt
-                      bindString:@":senderJson"
-                         toValue:[message[@"sender"] JSONRepresentation]];
-                  [addMessageStmt
-                      bindString:@":inReplyToJson"
-                         toValue:[message[@"inReplyTo"] JSONRepresentation]];
-                  [addMessageStmt
-                      bindString:@":referencesJson"
-                         toValue:[message[@"references"] JSONRepresentation]];
-                  [addMessageStmt
-                      bindString:@":headersJson"
-                         toValue:[message[@"headers"] JSONRepresentation]];
-                  [addMessageStmt bindString:@":sentAt"
-                                     toValue:message[@"sentAt"]];
-                  [addMessageStmt bindString:@":blobId"
-                                     toValue:message[@"blobId"]];
-                  [addMessageStmt bindString:@":jmapId" toValue:jmapId];
-                  [addMessageStmt executeStatement];
+                                [addressInsertStmt reset];
+                                [addressInsertStmt bindString:@":name"
+                                                      toValue:address[@"name"]];
+                                [addressInsertStmt bindString:@":email"
+                                                      toValue:email];
+                                [addressInsertStmt executeStatement];
 
-                  [addMessageDataStmt reset];
-                  [addMessageDataStmt bindString:@":jmapId" toValue:jmapId];
-                  [addMessageDataStmt bindString:@":subject"
-                                         toValue:message[@"subject"]];
-                  [addMessageDataStmt bindString:@":textBody" toValue:textBody];
-                  [addMessageDataStmt executeStatement];
+                                [mapInsertStmt reset];
+                                [mapInsertStmt bindString:@":jmapId"
+                                                  toValue:jmapId];
+                                [mapInsertStmt bindString:@":email"
+                                                  toValue:email];
+                                [mapInsertStmt executeStatement];
+                            }
+                        }
+                };
 
-                  addAddresses(jmapId, @"from", message[@"from"]);
-                  addAddresses(jmapId, @"to", message[@"to"]);
-                  addAddresses(jmapId, @"cc", message[@"cc"]);
-                  addAddresses(jmapId, @"bcc", message[@"bcc"]);
+                for (id message in getRes[@"list"])
+                {
+                    @autoreleasepool
+                    {
+                        OFString* jmapId = message[@"id"];
 
-                  for (OFString* labelId in
-                      [message[@"mailboxIds"] keyEnumerator])
-                  {
-                      [addLabelMapStmt reset];
-                      [addLabelMapStmt bindString:@":jmapId" toValue:jmapId];
-                      [addLabelMapStmt bindString:@":labelId" toValue:labelId];
-                      [addLabelMapStmt executeStatement];
-                  }
-              }
-          }
+                        id bodyValues = message[@"bodyValues"];
+                        OFMutableArray<OFString*>* bodyParts =
+                            [OFMutableArray array];
+                        for (id part in message[@"textBody"])
+                        {
+                            OFString* value =
+                                bodyValues[part[@"partId"]][@"value"];
+                            if ([value isNotNil])
+                                [bodyParts addObject:value];
+                        }
+                        OFString* textBody =
+                            [bodyParts componentsJoinedByString:@"\n"];
+
+                        OFString* messageId = nil;
+                        id messageIdContainer = message[@"messageId"];
+                        if ([messageIdContainer isNotNil])
+                            messageId = messageIdContainer[0];
+                        if (![messageId isNotNil])
+                            messageId = jmapId;
+
+                        [addMessageStmt reset];
+                        [addMessageStmt bindString:@":messageId"
+                                           toValue:messageId];
+                        [addMessageStmt
+                            bindString:@":senderJson"
+                               toValue:[message[@"sender"] JSONRepresentation]];
+                        [addMessageStmt bindString:@":inReplyToJson"
+                                           toValue:[message[@"inReplyTo"]
+                                                       JSONRepresentation]];
+                        [addMessageStmt bindString:@":referencesJson"
+                                           toValue:[message[@"references"]
+                                                       JSONRepresentation]];
+                        [addMessageStmt bindString:@":headersJson"
+                                           toValue:[message[@"headers"]
+                                                       JSONRepresentation]];
+                        [addMessageStmt bindString:@":sentAt"
+                                           toValue:message[@"sentAt"]];
+                        [addMessageStmt bindString:@":blobId"
+                                           toValue:message[@"blobId"]];
+                        [addMessageStmt bindString:@":jmapId" toValue:jmapId];
+                        [addMessageStmt executeStatement];
+
+                        [addMessageDataStmt reset];
+                        [addMessageDataStmt bindString:@":jmapId"
+                                               toValue:jmapId];
+                        [addMessageDataStmt bindString:@":subject"
+                                               toValue:message[@"subject"]];
+                        [addMessageDataStmt bindString:@":textBody"
+                                               toValue:textBody];
+                        [addMessageDataStmt executeStatement];
+
+                        addAddresses(jmapId, @"from", message[@"from"]);
+                        addAddresses(jmapId, @"to", message[@"to"]);
+                        addAddresses(jmapId, @"cc", message[@"cc"]);
+                        addAddresses(jmapId, @"bcc", message[@"bcc"]);
+
+                        for (OFString* labelId in
+                            [message[@"mailboxIds"] keyEnumerator])
+                        {
+                            [addLabelMapStmt reset];
+                            [addLabelMapStmt bindString:@":jmapId"
+                                                toValue:jmapId];
+                            [addLabelMapStmt bindString:@":labelId"
+                                                toValue:labelId];
+                            [addLabelMapStmt executeStatement];
+                        }
+                    }
+                }
         }];
 
         if (finished)
@@ -278,21 +292,32 @@
 - (void)syncBlobs
 {
     OFLog(@"downloading message blobs");
-    for (id r in [[db sqlStatement:@R"(
+    OFArray<id>* allBlobs = [[[db sqlStatement:@R"(
 		SELECT jmapId, blobId FROM messages
 		    WHERE blobZ IS NULL
 		    ORDER BY sentAt DESC
-        )"] executeQuery])
+        )"] executeQuery] allObjects];
+
+    int count = 0;
+    size_t bytes = 0;
+    OFDate* startTime = [OFDate date];
+    for (id r in allBlobs)
     {
         OFString* jmapId = [r[@"jmapId"] asString];
         OFString* blobId = [r[@"blobId"] asString];
 
-        OFLog(@"%@", blobId);
+        OFTimeInterval elapsed =
+            [[OFDate date] timeIntervalSinceDate:startTime];
+        OFLog(@"%d/%d; %0.3f kB; %0.3f kBps",
+            count,
+            [allBlobs count],
+            bytes / 1024.0,
+            bytes / elapsed / 1024.0);
         OFData* blob = [[jmap getBlob:blobId] readDataUntilEndOfStream];
         size_t size = compressBound([blob count]);
-        void* compressedBuffer = OFAllocMemory(compressBound([blob count]),1);
-        int res = compress(
-            compressedBuffer, &size, [blob items], [blob count]);
+        bytes += size;
+        void* compressedBuffer = OFAllocMemory(compressBound([blob count]), 1);
+        int res = compress(compressedBuffer, &size, [blob items], [blob count]);
         if (res != Z_OK)
         {
             OFLog(@"compression failed!");
@@ -308,6 +333,8 @@
         [stmt bindString:@":jmapId" toValue:jmapId];
         [stmt bindBlob:@":blobZ" toValue:blobZ];
         [stmt executeStatement];
+
+        count++;
     }
 }
 
@@ -360,13 +387,13 @@
     [db executeSql:@"PRAGMA temp_store = MEMORY"];
 
     [self withTransaction:^{
-      [db executeSql:@R"(
+            [db executeSql:@R"(
 				CREATE TABLE IF NOT EXISTS variables (
 					name TEXT PRIMARY KEY,
 					value TEXT
 				)
       )"];
-      [db executeSql:@R"(
+            [db executeSql:@R"(
 				CREATE TABLE IF NOT EXISTS messages (
 				 	rowid INTEGER PRIMARY KEY,
 					jmapId TEXT UNIQUE NOT NULL,
@@ -381,65 +408,65 @@
 					downloaded INTEGER DEFAULT 0
 				)
       )"];
-      [db executeSql:
-              @R"(CREATE INDEX IF NOT EXISTS messagesByJmapId ON messages(jmapId))"];
-      [db executeSql:
-              @R"(CREATE INDEX IF NOT EXISTS messagesByMessageId ON messages(messageId))"];
+            [db executeSql:
+                    @R"(CREATE INDEX IF NOT EXISTS messagesByJmapId ON messages(jmapId))"];
+            [db executeSql:
+                    @R"(CREATE INDEX IF NOT EXISTS messagesByMessageId ON messages(messageId))"];
 
-      [db executeSql:@R"(
+            [db executeSql:@R"(
                     CREATE TABLE IF NOT EXISTS labels (
                         labelId TEXT PRIMARY KEY,
                         name TEXT UNIQUE
                     )
       )"];
-      [db executeSql:
-              @R"(CREATE INDEX IF NOT EXISTS labelsByName ON labels(name))"];
+            [db executeSql:
+                    @R"(CREATE INDEX IF NOT EXISTS labelsByName ON labels(name))"];
 
-      [db executeSql:@R"(
+            [db executeSql:@R"(
                     CREATE TABLE IF NOT EXISTS labelMap (
                         jmapId REFERENCES messages(jmapId) ON DELETE CASCADE DEFERRABLE,
                         labelId TEXT
                     )
       )"];
-      [db executeSql:
-              @R"(CREATE INDEX IF NOT EXISTS labelMapByMessage ON labelMap(jmapId))"];
-      [db executeSql:
-              @R"(CREATE INDEX IF NOT EXISTS labelMapByLabel ON labelMap(labelId))"];
+            [db executeSql:
+                    @R"(CREATE INDEX IF NOT EXISTS labelMapByMessage ON labelMap(jmapId))"];
+            [db executeSql:
+                    @R"(CREATE INDEX IF NOT EXISTS labelMapByLabel ON labelMap(labelId))"];
 
-      [db executeSql:@R"(
+            [db executeSql:@R"(
                     CREATE VIRTUAL TABLE IF NOT EXISTS messageText
                         USING FTS4(subject, textBody)
       )"];
-      [db executeSql:@R"(
+            [db executeSql:@R"(
                     CREATE TRIGGER IF NOT EXISTS messageText_bd BEFORE DELETE ON messages BEGIN
                         DELETE FROM messageText WHERE docid=old.rowid;
                     END
       )"];
 
-      [db executeSql:@R"(
+            [db executeSql:@R"(
                     CREATE TABLE IF NOT EXISTS addresses (
                         addressId INTEGER NOT NULL PRIMARY KEY,
                         email TEXT UNIQUE,
                         name NULLABLE TEXT
                     )
       )"];
-      [db executeSql:
-              @R"(CREATE INDEX IF NOT EXISTS addressesByEmail ON addresses(email))"];
+            [db executeSql:
+                    @R"(CREATE INDEX IF NOT EXISTS addressesByEmail ON addresses(email))"];
 
-      for (OFString* s in @[ @"from", @"to", @"cc", @"bcc" ])
-      {
-          [db executeSql:[OFString stringWithFormat:@R"(
+            for (OFString* s in @[ @"from", @"to", @"cc", @"bcc" ])
+            {
+                [db executeSql:[OFString stringWithFormat:@R"(
                         CREATE TABLE IF NOT EXISTS %@Map (
                             jmapId REFERENCES messages(jmapId) ON DELETE CASCADE DEFERRABLE,
                             addressId REFERENCES addresses(addressId) ON DELETE CASCADE DEFERRABLE
                         )
             )", s]];
-          [db executeSql:
-                  [OFString stringWithFormat:
-                          @R"(CREATE INDEX IF NOT EXISTS %@MapByJmapId ON %@Map(jmapId))",
-                      s,
-                      s]];
-      }
+                [db executeSql:
+                        [OFString stringWithFormat:
+                                @R"(CREATE INDEX IF NOT EXISTS %@MapByJmapId ON %@Map(jmapId))",
+                            s,
+                            s]];
+            }
     }];
 }
 

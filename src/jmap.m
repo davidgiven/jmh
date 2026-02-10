@@ -154,7 +154,7 @@
 
 - (OFStream*)getBlob:(OFString*)blobId
 {
-    OFMutableString* url = [OFMutableString stringWithString: blobUrl];
+    OFMutableString* url = [OFMutableString stringWithString:blobUrl];
     [url replaceOccurrencesOfString:@"{accountId}" withString:accountId];
     [url replaceOccurrencesOfString:@"{blobId}" withString:blobId];
     [url replaceOccurrencesOfString:@"{name}" withString:@"bytes"];
