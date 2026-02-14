@@ -1,7 +1,5 @@
-import haxe.Http;
 import haxe.DynamicAccess;
 import haxe.io.Bytes;
-import haxe.format.JsonPrinter;
 import haxe.format.JsonParser;
 import haxe.Exception;
 import Curl.Transfer;
@@ -97,6 +95,7 @@ class JmapHttpException extends Exception {
 }
 
 class JmapApi {
+	var curl = new Curl();
 	var emailQuerySortOptions:Array<String>;
 	var sessionUrl:String;
 	var blobUrl:String;
@@ -111,18 +110,16 @@ class JmapApi {
 		this.sessionUrl = sessionUrl;
 		this.apiKey = apiKey;
 
-		session = httpGet(sessionUrl);
+		session = httpGetPost(sessionUrl);
 		blobUrl = session.downloadUrl;
 		var accounts:DynamicAccess<Dynamic> = session.accounts;
 		accountId = accounts.keys().iterator().next();
 		account = accounts[accountId];
 
 		var globalCapabilities:DynamicAccess<Dynamic> = session.capabilities;
-		trace("global capabilities", globalCapabilities);
 		globalCoreCapabilities = globalCapabilities["urn:ietf:params:jmap:core"];
 
 		var accountCapabilities:DynamicAccess<Dynamic> = account.accountCapabilities;
-		trace("account capabilities", accountCapabilities);
 		accountMailCapabilities = accountCapabilities["urn:ietf:params:jmap:mail"];
 	}
 
@@ -134,7 +131,7 @@ class JmapApi {
 	}
 
 	public function mailboxGet(properties:Null<Array<String>> = null):MailboxGetResponse {
-		var res = httpGet(session.apiUrl, {
+		var res = httpGetPost(session.apiUrl, {
 			"using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
 			methodCalls: [
 				([
@@ -159,7 +156,7 @@ class JmapApi {
 	public function emailChanges(params:Dynamic):EmailChangesResponse {
 		params.accountId = accountId;
 
-		var res:Dynamic = httpGet(session.apiUrl, {
+		var res:Dynamic = httpGetPost(session.apiUrl, {
 			"using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
 			methodCalls: [(["Email/changes", params, ""] : Array<Dynamic>)]
 		});
@@ -170,7 +167,7 @@ class JmapApi {
 	public function emailQuery(params:Dynamic):EmailQueryResponse {
 		params.accountId = accountId;
 
-		var res:Dynamic = httpGet(session.apiUrl, {
+		var res:Dynamic = httpGetPost(session.apiUrl, {
 			"using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
 			methodCalls: [(["Email/query", params, ""] : Array<Dynamic>),]
 		});
@@ -182,7 +179,7 @@ class JmapApi {
 	public function emailGet(params:Dynamic):EmailGetResponse {
 		params.accountId = accountId;
 
-		var res:Dynamic = httpGet(session.apiUrl, {
+		var res:Dynamic = httpGetPost(session.apiUrl, {
 			"using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
 			methodCalls: [(["Email/get", params, ""] : Array<Dynamic>),]
 		});
@@ -193,7 +190,7 @@ class JmapApi {
 
 	public function emailQueryGet(position:Int, limit:Int, properties:Null<Array<String>> = null,
 			bodyProperties:Null<Array<String>> = null):DoubleMethodResponse<EmailQueryResponse, EmailGetResponse> {
-		var res:Dynamic = httpGet(session.apiUrl, {
+		var res:Dynamic = httpGetPost(session.apiUrl, {
 			"using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
 			methodCalls: [
 				([
@@ -241,27 +238,18 @@ class JmapApi {
 		return new Transfer().setUrl(url).setBearerAuth(apiKey);
 	}
 
-	private function httpGet(url:String, jsonOut:Dynamic = null):Dynamic {
-		return http(false, url, jsonOut);
-	}
-
-	private function httpPost(url:String, jsonOut:Dynamic = null):Dynamic {
-		return http(true, url, jsonOut);
-	}
-
-	private function http(isPost:Bool, url:String, jsonOut:Dynamic = null):Dynamic {
-		var req = new Http(url);
-		req.addHeader("Content-Type", "application/json; charset=utf-8");
-		req.addHeader("Authorization", "Bearer " + apiKey);
-		req.addHeader("Accept", "application/json");
-		req.onError = function(msg) {
-			throw new JmapHttpException(msg);
-		};
-
+	private function httpGetPost(url:String, jsonOut:Dynamic = null):Dynamic {
+		var storedResponse = null;
+		var transfer = new Transfer().setUrl(url).setBearerAuth(apiKey).onResult((response, responseCode) -> {
+			storedResponse = response.toString();
+			if (responseCode != 200)
+				throw new JmapHttpException(storedResponse);
+		});
 		if (jsonOut != null)
-			req.setPostData(JsonPrinter.print(jsonOut));
+			transfer.setJsonPostData(jsonOut);
+		curl.addTransfer(transfer);
 
-		req.request(isPost);
-		return JsonParser.parse(req.responseData);
+		curl.execute();
+		return JsonParser.parse(storedResponse);
 	}
 }

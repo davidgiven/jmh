@@ -13,6 +13,7 @@ import thx.Set;
 import scopes.Protect;
 import haxe.io.BytesBuffer;
 import haxe.io.Bytes;
+import haxe.format.JsonPrinter;
 
 @:include("curl/curl.h")
 @:native("CURLM")
@@ -74,6 +75,7 @@ class Transfer {
 	var acceptEncoding:Null<String>;
 	var bearerAuth:Null<String>;
 	var errorBuffer:Array<Char>;
+	var postData:Dynamic = null;
 	var bytesBuffer:BytesBuffer = new BytesBuffer();
 	var onResultCallback:(data:Bytes, responseCode:Int) -> Void;
 
@@ -88,6 +90,11 @@ class Transfer {
 
 	public function setBearerAuth(token:String) {
 		this.bearerAuth = token;
+		return this;
+	}
+
+	public function setJsonPostData(data:Dynamic) {
+		this.postData = data;
 		return this;
 	}
 
@@ -139,6 +146,14 @@ class Transfer {
 			callbackMap[index] = this;
 			CurlM.check(untyped __cpp__("curl_easy_setopt({0}, CURLOPT_WRITEFUNCTION, (void*){1})", raw, Function.fromStaticFunction(writeCallbackStatic)));
 			CurlM.check(untyped __cpp__("curl_easy_setopt({0}, CURLOPT_WRITEDATA, (void*)(intptr_t){1})", raw, index));
+
+			if (postData != null) {
+				var jsonText = JsonPrinter.print(postData);
+				CurlM.check(untyped __cpp__("curl_easy_setopt({0}, CURLOPT_POSTFIELDSIZE, {1})", raw, jsonText.length));
+				CurlM.check(untyped __cpp__("curl_easy_setopt({0}, CURLOPT_COPYPOSTFIELDS, (const char*){1})", raw, jsonText));
+				untyped __cpp__('static const curl_slist CONTENT_TYPE_JSON = {(char*)"Content-Type: application/json"}');
+				CurlM.check(untyped __cpp__('curl_easy_setopt({0}, CURLOPT_HTTPHEADER, &CONTENT_TYPE_JSON)', raw));
+			}
 		}
 		CurlM.check(untyped __cpp__("curl_multi_add_handle({0}, {1})", multi, raw));
 	}
@@ -159,8 +174,12 @@ class Transfer {
 class Curl extends Finalizable {
 	var transferIndex = 0;
 	var transfers:Map<Transfer, Bool> = [];
-	var multi:Pointer<RawCurlM> = null;
+	var multi:Pointer<RawCurlM> = untyped __cpp__("curl_multi_init()");
 	var maxTotalConnections:Int = 0;
+
+	override public function finalize() {
+		untyped __cpp__("curl_multi_cleanup({0})", multi);
+	}
 
 	public function setMaxTotalConnections(max:Int) {
 		maxTotalConnections = max;
@@ -170,28 +189,22 @@ class Curl extends Finalizable {
 	public function addTransfer(transfer:Transfer) {
 		transfer.index = transferIndex++;
 		transfers[transfer] = true;
-		if (multi != null)
-			transfer.attach(multi);
+		transfer.attach(multi);
 		return this;
 	}
 
 	public function removeTransfer(transfer:Transfer) {
 		transfers.remove(transfer);
-		if (multi != null)
-			transfer.detach(multi);
+		transfer.detach(multi);
 		return this;
 	}
 
 	public function execute(?idle:() -> Void) {
-		multi = untyped __cpp__("curl_multi_init()");
 		CurlM.check(untyped __cpp__("curl_multi_setopt({0}, CURLMOPT_PIPELINING, CURLPIPE_MULTIPLEX)", multi));
 		if (maxTotalConnections != 0)
 			CurlM.check(untyped __cpp__("curl_multi_setopt({0}, CURLMOPT_MAX_TOTAL_CONNECTIONS, {1})", multi, maxTotalConnections));
 
 		Protect.protect({
-			for (t => _ in transfers)
-				t.attach(multi);
-
 			while (true) {
 				var runningHandles:Int = 1;
 				CurlM.check(untyped __cpp__("curl_multi_perform({0}, &{1})", multi, runningHandles));
@@ -216,9 +229,7 @@ class Curl extends Finalizable {
 			}
 		}, {
 			for (t => _ in transfers)
-				t.detach(multi);
-			untyped __cpp__("curl_multi_cleanup({0})", multi);
-			multi = null;
+				removeTransfer(t);
 		});
 	}
 }
