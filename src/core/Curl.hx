@@ -1,3 +1,5 @@
+package core;
+
 import cpp.UInt8;
 import cpp.SizeT;
 import cpp.Char;
@@ -28,6 +30,7 @@ extern class RawCurl {}
 @:include("curl/curl.h")
 @:buildXml('<target id="haxe"><lib name="-lcurl"/></target>')
 @:structAccess
+@:native("CURLMsg")
 extern class CURLMsg {
 	var msg:Int;
 	var easy_handle:Pointer<RawCurl>;

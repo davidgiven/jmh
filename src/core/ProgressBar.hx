@@ -1,3 +1,5 @@
+package core;
+
 import cpp.RawPointer;
 
 @:include("curses.h")

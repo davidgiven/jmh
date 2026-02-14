@@ -1,6 +1,9 @@
-import JmapApi.Address;
-import JmapApi.JmapException;
-import Sqlite.SqliteDatabase;
+package core;
+
+import core.JmapApi;
+import core.JmapApi.Address;
+import core.JmapApi.JmapException;
+import core.Sqlite.SqliteDatabase;
 import haxe.DynamicAccess;
 import haxe.Exception;
 import haxe.Json;

@@ -1,6 +1,7 @@
 import haxe.Json;
 import haxe.DynamicAccess;
 import JmapApi.MailboxData;
+import core.JmapApi;
 
 typedef Email = {
 	var id:String;

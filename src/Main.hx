@@ -4,8 +4,8 @@ import haxe.Json;
 import haxe.Serializer;
 import haxe.Unserializer;
 import sys.io.File;
-import Jmap.Email;
 import thx.Set;
+import core.Mailstore;
 
 class Main {
 	static public function main() {

@@ -1,8 +1,10 @@
+package core;
+
 import haxe.DynamicAccess;
 import haxe.io.Bytes;
 import haxe.format.JsonParser;
 import haxe.Exception;
-import Curl.Transfer;
+import core.Curl.Transfer;
 
 using StringTools;
 

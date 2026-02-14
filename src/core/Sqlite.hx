@@ -1,3 +1,5 @@
+package core;
+
 import cpp.Char;
 import cpp.ConstPointer;
 import cpp.Finalizable;
