@@ -81,15 +81,14 @@ class Mailstore {
 	}
 
 	private function syncSkeletons() {
-		trace('downloading messages');
-
+		var progressBar = new ProgressBar("Downloading message skeletons");
+		var total = db.sqlStatement("SELECT COUNT(*) AS count FROM messages WHERE downloaded = 0")
+			.executeSimpleQuery()
+			.get("count")
+			.toInt();
 		while (true) {
 			var finished = false;
 			withTransaction(() -> {
-				var total = db.sqlStatement("SELECT COUNT(*) AS count FROM messages")
-					.executeSimpleQuery()
-					.get("count")
-					.toInt();
 				var remaining = db.sqlStatement("SELECT COUNT(*) AS count FROM messages WHERE downloaded = 0")
 					.executeSimpleQuery()
 					.get("count")
@@ -98,7 +97,9 @@ class Mailstore {
 					.bindInt(1, api.getMaxObjectsInGet())
 					.executeQuery()
 					.map((i) -> i.get("jmapId").toString());
-				trace('$remaining/$total');
+
+				progressBar.redraw(total - remaining, total);
+
 				if (ids.length == 0) {
 					finished = true;
 					return;
@@ -238,14 +239,17 @@ class Mailstore {
 				};
 			});
 
-		trace('downloading ${allBlobs.length} blobs');
-		var curl = new Curl();
+		var progressBar = new ProgressBar("Downloading message blobs");
+		var total = allBlobs.length;
+		var count = 0;
+		var curl = new Curl().setMaxTotalConnections(10);
 		function addTransfer() {
 			if (allBlobs.length == 0)
 				return;
 			var req = allBlobs.pop();
 			curl.addTransfer(api.blobGet(req.blobId).onResult((data, responseCode) -> {
-				trace('completing ${req.blobId}');
+				progressBar.redraw(count, total);
+				count++;
 				var blobZ = Compress.run(data, 9);
 
 				db.sqlStatement('UPDATE messages SET blobZ = :blobZ WHERE jmapId = :jmapId')
@@ -259,38 +263,7 @@ class Mailstore {
 		for (i in 0...10)
 			addTransfer();
 		curl.execute();
-
-		// var threadPool = new FixedThreadPool(10);
-		// var sem = new Semaphore(0);
-		// var count:Int = 0;
-		// 	var jmapId = i.get("jmapId").toString();
-		// 	var blobId = i.get("blobId").toString();
-
-		// 	threadPool.run(() -> {
-		// 		try {
-		// 			var blob = api.blobGet(blobId);
-		// 			var blobz = Compress.run(blob, 9);
-
-		// 			db.sqlStatement('UPDATE messages SET blobZ = :blobZ WHERE jmapId = :jmapId')
-		// 				.bindStringNamed(":jmapId", jmapId)
-		// 				.bindBlobNamed(":blobZ", blobz)
-		// 				.executeStatement();
-		// 			sem.release();
-		// 		} catch (e:Exception) {
-		// 			trace('download thread failed');
-		// 			trace(e);
-		// 			sem.release();
-		// 			throw e;
-		// 		}
-		// 	});
-		// 	count++;
-		// }
-
-		// for (i in 0...count) {
-		// 	trace('downloaded $i/$count');
-		// 	sem.acquire();
-		// }
-		// threadPool.shutdown();
+		progressBar.close();
 	}
 
 	private function addEmails(ids:Iterable<String>) {
