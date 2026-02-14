@@ -95,7 +95,7 @@ class Mailstore {
 					.get("count")
 					.toInt();
 				var ids = db.sqlStatement("SELECT jmapId FROM messages WHERE downloaded = 0 LIMIT ?")
-					.bindInt(1, 10) //api.getMaxObjectsInGet())
+					.bindInt(1, api.getMaxObjectsInGet())
 					.executeQuery()
 					.map((i) -> i.get("jmapId").toString());
 				trace('$remaining/$total');
@@ -155,18 +155,19 @@ class Mailstore {
 						ON CONFLICT(email) DO
 							UPDATE SET email = :email, name = :name
 						');
-					var mapInsertStmt = db.sqlStatement('INSERT INTO ${table}Map (jmapId, addressId)
-						 VALUES (:jmapId, :addressId)');
+					var mapInsertStmt = db.sqlStatement('
+						INSERT INTO ${table}Map (jmapId, addressId)
+							VALUES (:jmapId,
+								(SELECT addressId FROM addresses WHERE email = :email))');
 					if (addresses != null)
 						for (address in addresses) {
 							addressInsertStmt.reset()
 								.bindStringNamed(":name", address.name)
 								.bindStringNamed(":email", address.email)
 								.executeStatement();
-							var addressId = db.getLastInsertRowId();
 							mapInsertStmt.reset()
 								.bindStringNamed(":jmapId", jmapId)
-								.bindIntNamed(":addressId", addressId)
+								.bindStringNamed(":email", address.email)
 								.executeStatement();
 						}
 				}
@@ -222,41 +223,74 @@ class Mailstore {
 	private function syncBlobs() {
 		trace("syncing blobs");
 
-		var threadPool = new FixedThreadPool(1);
-		var sem = new Semaphore(0);
-		var count:Int = 0;
-		for (i in db.sqlStatement('SELECT jmapId, blobId FROM messages
-			 WHERE blobZ IS NULL
-			 ORDER BY sentAt DESC
-			').executeQuery()) {
-			var jmapId = i.get("jmapId").toString();
-			var blobId = i.get("blobId").toString();
-
-			threadPool.run(() -> {
-				try {
-					var blob = api.blobGet(blobId);
-					var blobz = Compress.run(blob, 9);
-
-					db.sqlStatement('UPDATE messages SET blobZ = :blobZ WHERE jmapId = :jmapId')
-						.bindStringNamed(":jmapId", jmapId)
-						.bindBlobNamed(":blobZ", blobz)
-						.executeStatement();
-					sem.release();
-				} catch (e:Exception) {
-					trace('download thread failed');
-					trace(e);
-					sem.release();
-					throw e;
-				}
+		var allBlobs = db.sqlStatement('
+			SELECT jmapId, blobId FROM messages
+				WHERE blobZ IS NULL
+				ORDER BY sentAt DESC
+			')
+			.executeQuery()
+			.map((i) -> {
+				var blobId = i.get("blobId").toString();
+				var jmapId = i.get("jmapId").toString();
+				return {
+					jmapId: jmapId,
+					blobId: blobId,
+				};
 			});
-			count++;
-		}
 
-		for (i in 0...count) {
-			trace('downloaded $i/$count');
-			sem.acquire();
+		trace('downloading ${allBlobs.length} blobs');
+		var curl = new Curl();
+		function addTransfer() {
+			if (allBlobs.length == 0)
+				return;
+			var req = allBlobs.pop();
+			curl.addTransfer(api.blobGet(req.blobId).onResult((data, responseCode) -> {
+				trace('completing ${req.blobId}');
+				var blobZ = Compress.run(data, 9);
+
+				db.sqlStatement('UPDATE messages SET blobZ = :blobZ WHERE jmapId = :jmapId')
+					.bindStringNamed(":jmapId", req.blobId)
+					.bindBlobNamed(":blobZ", blobZ)
+					.executeStatement();
+
+				addTransfer();
+			}));
 		}
-		threadPool.shutdown();
+		for (i in 0...10)
+			addTransfer();
+		curl.execute();
+
+		// var threadPool = new FixedThreadPool(10);
+		// var sem = new Semaphore(0);
+		// var count:Int = 0;
+		// 	var jmapId = i.get("jmapId").toString();
+		// 	var blobId = i.get("blobId").toString();
+
+		// 	threadPool.run(() -> {
+		// 		try {
+		// 			var blob = api.blobGet(blobId);
+		// 			var blobz = Compress.run(blob, 9);
+
+		// 			db.sqlStatement('UPDATE messages SET blobZ = :blobZ WHERE jmapId = :jmapId')
+		// 				.bindStringNamed(":jmapId", jmapId)
+		// 				.bindBlobNamed(":blobZ", blobz)
+		// 				.executeStatement();
+		// 			sem.release();
+		// 		} catch (e:Exception) {
+		// 			trace('download thread failed');
+		// 			trace(e);
+		// 			sem.release();
+		// 			throw e;
+		// 		}
+		// 	});
+		// 	count++;
+		// }
+
+		// for (i in 0...count) {
+		// 	trace('downloaded $i/$count');
+		// 	sem.acquire();
+		// }
+		// threadPool.shutdown();
 	}
 
 	private function addEmails(ids:Iterable<String>) {

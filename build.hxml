@@ -1,6 +1,7 @@
 --class-path src
 --dce full
 --library thx.core
+--library scopes
 
 --each
 
@@ -12,4 +13,4 @@
 --next
 
 --main Main
-
+--cpp out

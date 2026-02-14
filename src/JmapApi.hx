@@ -4,6 +4,7 @@ import haxe.io.Bytes;
 import haxe.format.JsonPrinter;
 import haxe.format.JsonParser;
 import haxe.Exception;
+import Curl.Transfer;
 
 using StringTools;
 
@@ -231,21 +232,13 @@ class JmapApi {
 		};
 	}
 
-	public function blobGet(blobId:String):Bytes {
+	public function blobGet(blobId:String):Transfer {
 		var url = blobUrl.replace("{accountId}", accountId)
 			.replace("{blobId}", blobId)
 			.replace("{name}", "bytes")
 			.replace("{type}", "application/octet-stream");
 
-		var req = new Http(url);
-		req.addHeader("Authorization", "Bearer " + apiKey);
-		req.addHeader("Accept", "application/octet-stream");
-		req.onError = function(msg) {
-			throw new JmapHttpException(msg);
-		};
-
-		req.request(false);
-		return req.responseBytes;
+		return new Transfer().setUrl(url).setBearerAuth("Bearer " + apiKey);
 	}
 
 	private function httpGet(url:String, jsonOut:Dynamic = null):Dynamic {
