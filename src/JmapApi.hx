@@ -238,7 +238,7 @@ class JmapApi {
 			.replace("{name}", "bytes")
 			.replace("{type}", "application/octet-stream");
 
-		return new Transfer().setUrl(url).setBearerAuth("Bearer " + apiKey);
+		return new Transfer().setUrl(url).setBearerAuth(apiKey);
 	}
 
 	private function httpGet(url:String, jsonOut:Dynamic = null):Dynamic {

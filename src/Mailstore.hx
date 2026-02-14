@@ -222,7 +222,7 @@ class Mailstore {
 	}
 
 	private function syncBlobs() {
-		trace("syncing blobs");
+		var progressBar = new ProgressBar("Downloading message blobs");
 
 		var allBlobs = db.sqlStatement('
 			SELECT jmapId, blobId FROM messages
@@ -239,7 +239,6 @@ class Mailstore {
 				};
 			});
 
-		var progressBar = new ProgressBar("Downloading message blobs");
 		var total = allBlobs.length;
 		var count = 0;
 		var curl = new Curl().setMaxTotalConnections(10);
@@ -248,12 +247,15 @@ class Mailstore {
 				return;
 			var req = allBlobs.pop();
 			curl.addTransfer(api.blobGet(req.blobId).onResult((data, responseCode) -> {
+				if (responseCode != 200)
+					throw 'Bad response for blob fetch: ${data.toString()}';
+
 				progressBar.redraw(count, total);
 				count++;
 				var blobZ = Compress.run(data, 9);
 
 				db.sqlStatement('UPDATE messages SET blobZ = :blobZ WHERE jmapId = :jmapId')
-					.bindStringNamed(":jmapId", req.blobId)
+					.bindStringNamed(":jmapId", req.jmapId)
 					.bindBlobNamed(":blobZ", blobZ)
 					.executeStatement();
 

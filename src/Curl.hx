@@ -131,9 +131,8 @@ class Transfer {
 			CurlM.check(untyped __cpp__("curl_easy_setopt({0}, CURLOPT_ERRORBUFFER, {1})", raw, errorBuffer.getBase()));
 			CurlM.check(untyped __cpp__("curl_easy_setopt({0}, CURLOPT_VERBOSE, 0)", raw));
 			CurlM.check(untyped __cpp__("curl_easy_setopt({0}, CURLOPT_URL, (const char*){1})", raw, url));
-			CurlM.check(untyped __cpp__("curl_easy_setopt({0}, CURLOPT_URL, (const char*){1})", raw, url));
 			if (bearerAuth != null) {
-				CurlM.check(untyped __cpp__("curl_easy_setopt({0}, CURLOPT_XOAUTH2_BEARER, {1})", raw, bearerAuth));
+				CurlM.check(untyped __cpp__("curl_easy_setopt({0}, CURLOPT_XOAUTH2_BEARER, (const char*){1})", raw, bearerAuth));
 				CurlM.check(untyped __cpp__("curl_easy_setopt({0}, CURLOPT_HTTPAUTH, CURLAUTH_BEARER)", raw));
 			}
 
@@ -215,8 +214,7 @@ class Curl extends Finalizable {
 						break;
 				}
 			}
-		},
-		{
+		}, {
 			for (t => _ in transfers)
 				t.detach(multi);
 			untyped __cpp__("curl_multi_cleanup({0})", multi);
