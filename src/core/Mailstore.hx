@@ -17,13 +17,20 @@ using thx.Iterators;
 
 class Mailstore {
 	var db:SqliteDatabase;
-	var api:JmapApi;
+	var api:Null<JmapApi>;
 
-	public function new(databaseFile:String, sessionUrl:String, apiKey:String) {
+	public function new(databaseFile:String) {
 		db = Sqlite.open(databaseFile);
-		api = new JmapApi(sessionUrl, apiKey);
+	}
+
+	public function connect() {
+		var url = getVariable("serverUrl");
+		var apiKey = getVariable("apiKey");
+		api = new JmapApi(url, apiKey);
 		initialiseDatabase();
 	}
+
+	public function close() {}
 
 	public function sync() {
 		var syncToken = getVariable("syncToken");
@@ -380,6 +387,16 @@ class Mailstore {
 		if (it.hasNext())
 			return it.next().get("value").toString();
 		return null;
+	}
+
+	public function getVariables():Map<String, String> {
+		var map = new Map<String, String>();
+		db.sqlStatement('SELECT name, value FROM variables').executeQuery().map(i -> {
+			var name = i.get("name").toString();
+			var value = i.get("value").toString();
+			map[name] = value;
+		});
+		return map;
 	}
 
 	public function withTransaction<T>(callback:() -> T):T {

@@ -2,6 +2,7 @@
 --dce full
 --library thx.core
 --library scopes
+--library tink_cli
 
 --each
 
