@@ -27,10 +27,11 @@ class Mailstore {
 		var url = getVariable("serverUrl");
 		var apiKey = getVariable("apiKey");
 		api = new JmapApi(url, apiKey);
-		initialiseDatabase();
 	}
 
-	public function close() {}
+	public function close() {
+		db.close();
+	}
 
 	public function sync() {
 		var syncToken = getVariable("syncToken");

@@ -1,13 +1,19 @@
+import commands.InitCommand;
+import commands.SyncCommand;
+import commands.VarCommand;
 import core.Mailstore;
 import tink.Cli;
 import tink.cli.Rest;
-import commands.VarCommand;
-import commands.SyncCommand;
 
 class CommandHandler {
 	public var database:String = "mail.db";
 
 	public function new(){}
+
+	@:command
+	public function init() {
+		new InitCommand(database).run();
+	}
 
 	@:command
 	public function sync() {
