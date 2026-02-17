@@ -43,6 +43,7 @@ class ProgressBar {
 	static var chars = [" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"];
 
 	var startTime = Sys.time();
+	var lastDrawTime = Sys.time();
 	var termcap = new Termcap();
 
 	public function new(title:String) {
@@ -67,7 +68,11 @@ class ProgressBar {
 		if (max == 0)
 			return;
 
-		var speed = current / (Sys.time() - startTime);
+		var now = Sys.time();
+		if ((now - lastDrawTime) < 0.5)
+			return;
+
+		var speed = current / (now - startTime);
 		var remaining = (max - current) / speed;
 
 		var text = '$current/$max ${timeToString(Std.int(remaining))}';
@@ -85,6 +90,7 @@ class ProgressBar {
 			termcap.putp(" ");
 
 		termcap.putp(text);
+		lastDrawTime = now;
 	}
 
 	public function close() {

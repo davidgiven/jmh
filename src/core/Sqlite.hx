@@ -2,12 +2,15 @@ package core;
 
 import cpp.Char;
 import cpp.ConstPointer;
+import cpp.RawPointer;
+import cpp.UInt8;
 import cpp.Finalizable;
 import cpp.Pointer;
 import cpp.Reference;
 import haxe.ds.Vector;
 import haxe.io.Bytes;
 import haxe.Exception;
+import haxe.format.JsonParser;
 
 @:include("sqlite3.h")
 @:native("sqlite3")
@@ -21,9 +24,50 @@ extern class RawSqliteStmt {}
 @:native("sqlite3_value")
 extern class RawSqliteValue {}
 
+@:include("sqlite3.h")
+extern class Sqlite3 {
+	public static inline var SQLITE_OK = 0;
+	public static inline var SQLITE_ERROR = 1;
+	public static inline var SQLITE_INTERNAL = 2;
+	public static inline var SQLITE_PERM = 3;
+	public static inline var SQLITE_ABORT = 4;
+	public static inline var SQLITE_BUSY = 5;
+	public static inline var SQLITE_LOCKED = 6;
+	public static inline var SQLITE_NOMEM = 7;
+	public static inline var SQLITE_READONLY = 8;
+	public static inline var SQLITE_INTERRUPT = 9;
+	public static inline var SQLITE_IOERR = 10;
+	public static inline var SQLITE_CORRUPT = 11;
+	public static inline var SQLITE_NOTFOUND = 12;
+	public static inline var SQLITE_FULL = 13;
+	public static inline var SQLITE_CANTOPEN = 14;
+	public static inline var SQLITE_PROTOCOL = 15;
+	public static inline var SQLITE_EMPTY = 16;
+	public static inline var SQLITE_SCHEMA = 17;
+	public static inline var SQLITE_TOOBIG = 18;
+	public static inline var SQLITE_CONSTRAINT = 19;
+	public static inline var SQLITE_MISMATCH = 20;
+	public static inline var SQLITE_MISUSE = 21;
+	public static inline var SQLITE_NOLFS = 22;
+	public static inline var SQLITE_AUTH = 23;
+	public static inline var SQLITE_FORMAT = 24;
+	public static inline var SQLITE_RANGE = 25;
+	public static inline var SQLITE_NOTADB = 26;
+	public static inline var SQLITE_NOTICE = 27;
+	public static inline var SQLITE_WARNING = 28;
+	public static inline var SQLITE_ROW = 100;
+	public static inline var SQLITE_DONE = 101;
+
+	@:native("sqlite3_errstr")
+	extern static function errstr(code:Int):String;
+}
+
 class SqliteException extends Exception {
-	public function new(message:String, ?sqliteMessage:String) {
-		super('Sqlite exception: $message: $sqliteMessage');
+	public var code:Int;
+
+	public function new(message:String, ?code:Int = Sqlite3.SQLITE_ERROR) {
+		this.code = code;
+		super('Sqlite exception: $message: ${Sqlite3.errstr(code)}');
 	}
 }
 
@@ -41,6 +85,10 @@ class SqliteValue extends Finalizable {
 		super.finalize();
 	}
 
+	public inline function getType():Int{
+		return untyped __cpp__("sqlite3_value_type({0})", value);
+	}
+
 	public inline function isNull():Bool {
 		return untyped __cpp__("sqlite3_value_type({0}) == SQLITE_NULL", value);
 	}
@@ -55,6 +103,22 @@ class SqliteValue extends Finalizable {
 
 	public inline function toString():String {
 		return untyped __cpp__("(const char*)sqlite3_value_text({0})", value);
+	}
+
+	public inline function toBlob():Null<Bytes> {
+		var count:Int = untyped __cpp__("sqlite3_value_bytes({0})", value);
+		var ptr:RawPointer<UInt8> = untyped __cpp__("(unsigned char*)sqlite3_value_blob({0})", value);
+		if (ptr == null)
+			return null;
+
+		var data:Array<UInt8> = [];
+		data.resize(count);
+		untyped __cpp__("memcpy({0}, {1}, {2})", data.getBase(), ptr, count);
+		return Bytes.ofData(data);
+	}
+
+	public inline function toJson():Dynamic {
+		return JsonParser.parse(toString());
 	}
 }
 
@@ -208,13 +272,12 @@ class SqliteDatabase extends Finalizable {
 			untyped __cpp__("const char* rawtail;");
 			untyped __cpp__("sqlite3_stmt* rawstmt;");
 			var i:Int = untyped __cpp__("sqlite3_prepare_v2({0}, {1}, -1, &rawstmt, &rawtail)", db, sql);
-			if (i != 0) {
-				throw 'Error preparing statement: ${Sqlite.sqliteError(db)}';
-			}
+			if (i != 0)
+				throw new SqliteException('Error preparing statement', Sqlite.sqliteError(db));
 
 			var tail:String = untyped __cpp__("rawtail");
 			if (tail != "") {
-				throw 'Some of statement ignored: "${tail}"';
+				throw new SqliteException('Some of statement ignored: "${tail}"');
 			}
 
 			stmt = new SqliteStatement(db, untyped __cpp__("rawstmt"));
@@ -244,14 +307,12 @@ class Sqlite {
 		untyped __cpp__("sqlite3* rawdb");
 		var i:Int = untyped __cpp__("sqlite3_open({0}, &rawdb)", path);
 		var db:Pointer<RawSqlite> = untyped __cpp__("rawdb");
-		if (i != 0) {
-			throw 'Cannot open db: ${sqliteError(db)}';
-		}
+		if (i != 0)
+			throw new SqliteException('Cannot open database', sqliteError(db));
 
 		return new SqliteDatabase(db);
 	}
 
-	public static function sqliteError(db:Pointer<RawSqlite>):String {
-		return untyped __cpp__("sqlite3_errmsg({0})", db);
-	}
+	public static function sqliteError(db:Pointer<RawSqlite>):Int
+		return untyped __cpp__("sqlite3_errcode({0})", db);
 }

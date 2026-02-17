@@ -138,6 +138,7 @@ class Transfer {
 	public function attach(multi:Pointer<RawCurlM>) {
 		if (raw == null) {
 			raw = untyped __cpp__("curl_easy_init()");
+			CurlM.check(untyped __cpp__('curl_easy_setopt({0}, CURLOPT_ACCEPT_ENCODING, "")', raw));
 			CurlM.check(untyped __cpp__("curl_easy_setopt({0}, CURLOPT_ERRORBUFFER, {1})", raw, errorBuffer.getBase()));
 			CurlM.check(untyped __cpp__("curl_easy_setopt({0}, CURLOPT_VERBOSE, 0)", raw));
 			CurlM.check(untyped __cpp__("curl_easy_setopt({0}, CURLOPT_URL, (const char*){1})", raw, url));

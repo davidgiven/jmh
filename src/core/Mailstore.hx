@@ -1,17 +1,19 @@
 package core;
 
-import core.JmapApi;
 import core.JmapApi.Address;
 import core.JmapApi.JmapException;
+import core.JmapApi;
+import core.Sqlite.Sqlite3;
 import core.Sqlite.SqliteDatabase;
+import core.Sqlite.SqliteException;
+import core.Sqlite.SqliteStatement;
 import haxe.DynamicAccess;
 import haxe.Exception;
 import haxe.Json;
 import haxe.zip.Compress;
-import thx.Set;
-import sys.thread.Deque;
-import sys.thread.FixedThreadPool;
-import sys.thread.Semaphore;
+import core.Utils.min;
+import core.Utils.parseDateTime;
+import thx.DateTimeUtc;
 
 using thx.Iterators;
 
@@ -36,10 +38,11 @@ class Mailstore {
 	public function sync() {
 		var syncToken = getVariable("syncToken");
 
+		trace('connecting to server');
+		connect();
 		trace('fetching list of new/changed messages');
 		try {
 			while (true) {
-				trace('syncToken = $syncToken');
 				var res = api.emailChanges({
 					sinceState: syncToken
 				});
@@ -91,82 +94,83 @@ class Mailstore {
 		trace('new emails = ${res.ids.length}');
 	}
 
-	private function syncSkeletons() {
+	private function syncSkeletons():Void {
 		var progressBar = new ProgressBar("Downloading message skeletons");
 		var total = db.sqlStatement("SELECT COUNT(*) AS count FROM messages WHERE downloaded = 0")
 			.executeSimpleQuery()
 			.get("count")
 			.toInt();
-		while (true) {
-			var finished = false;
-			withTransaction(() -> {
-				var remaining = db.sqlStatement("SELECT COUNT(*) AS count FROM messages WHERE downloaded = 0")
-					.executeSimpleQuery()
-					.get("count")
-					.toInt();
-				var ids = db.sqlStatement("SELECT jmapId FROM messages WHERE downloaded = 0 LIMIT ?")
-					.bindInt(1, api.getMaxObjectsInGet())
-					.executeQuery()
-					.map((i) -> i.get("jmapId").toString());
 
-				progressBar.redraw(total - remaining, total);
-
-				if (ids.length == 0) {
-					finished = true;
-					return;
-				}
-
-				var res = api.emailGet({
-					ids: ids,
-					properties: [
-						"messageId",
-						"mailboxIds",
-						"inReplyTo",
-						"references",
-						"sender",
-						"from",
-						"to",
-						"cc",
-						"bcc",
-						"subject",
-						"sentAt",
-						"headers",
-						"blobId",
-						"textBody",
-						"bodyValues",
-					],
-					fetchTextBodyValues: true,
-				});
-
-				var addMessageStmt = db.sqlStatement('
+		var addMessageStmt = db.sqlStatement('
 					UPDATE messages SET 
 						messageId = :messageId,
-						senderJson = :senderJson,
+						senderId = (SELECT addressId FROM addresses WHERE email = :senderEmail),
 						inReplyToJson = :inReplyToJson,
 						referencesJson = :referencesJson,
 						sentAt = :sentAt,
+						receivedAt = :receivedAt,
 						headersJson = :headersJson,
 						blobId = :blobId,
 						downloaded = 1
 					WHERE
 						jmapId = :jmapId
 					');
-				var addMessageDataStmt = db.sqlStatement('
+		var addMessageDataStmt = db.sqlStatement('
 					INSERT OR REPLACE INTO messageText (rowid, subject, textBody)
 					VALUES (
 						(SELECT rowId FROM messages WHERE jmapId = :jmapId),
 						:subject, :textBody)
 					');
-				var addLabelMapStmt = db.sqlStatement('
+		var addLabelMapStmt = db.sqlStatement('
 					INSERT INTO labelMap (jmapId, labelId) VALUES (:jmapId, :labelId)
 					');
+		var addressInsertStmt = db.sqlStatement('
+					INSERT INTO addresses (email, name) VALUES (:email, :name)
+					ON CONFLICT(email) DO
+						UPDATE SET email = :email, name = :name
+					');
 
+		while (true) {
+			var remaining = db.sqlStatement("SELECT COUNT(*) AS count FROM messages WHERE downloaded = 0")
+				.executeSimpleQuery()
+				.get("count")
+				.toInt();
+			var ids = db.sqlStatement("SELECT jmapId FROM messages WHERE downloaded = 0 LIMIT ?")
+				.bindInt(1, min(1000, api.getMaxObjectsInGet()))
+				.executeQuery()
+				.map((i) -> i.get("jmapId").toString());
+
+			progressBar.redraw(total - remaining, total);
+
+			if (ids.length == 0)
+				return;
+
+			var res = api.emailGet({
+				ids: ids,
+				properties: [
+					"bcc",
+					"blobId",
+					"bodyValues",
+					"cc",
+					"from",
+					"headers",
+					"inReplyTo",
+					"mailboxIds",
+					"messageId",
+					"receivedAt",
+					"references",
+					"sender",
+					"header:Date",
+					"sentAt",
+					"subject",
+					"textBody",
+					"to",
+				],
+				fetchTextBodyValues: true,
+			});
+
+			withTransaction(() -> {
 				function addAddresses(jmapId:String, table:String, addresses:Null<Array<Address>>) {
-					var addressInsertStmt = db.sqlStatement('
-						INSERT INTO addresses (email, name) VALUES (:email, :name)
-						ON CONFLICT(email) DO
-							UPDATE SET email = :email, name = :name
-						');
 					var mapInsertStmt = db.sqlStatement('
 						INSERT INTO ${table}Map (jmapId, addressId)
 							VALUES (:jmapId,
@@ -198,12 +202,29 @@ class Mailstore {
 					if (messageId == null)
 						messageId = message.id;
 
+					var sender:Address = null;
+					if (message.sender != null)
+						sender = message.sender[0];
+					if ((sender == null) && (message.from != null))
+						sender = message.from[0];
+					if (sender == null)
+						sender = {name: 'Malformed sender', email: 'malformed@invalid.com'};
+					addressInsertStmt.reset()
+						.bindStringNamed(":name", sender.name)
+						.bindStringNamed(":email", sender.email)
+						.executeStatement();
+
+					var sentAt:Null<DateTimeUtc> = parseDateTime(message.sentAt, message.receivedAt);
+					if (sentAt == null)
+						throw 'couldn\'t parse "${message.sentAt}" "${message.receivedAt}" in "${message.messageId}"';
+
 					addMessageStmt.reset()
 						.bindStringNamed(':messageId', messageId)
-						.bindStringNamed(':senderJson', Json.stringify(message.sender))
+						.bindStringNamed(':senderEmail', sender.email)
 						.bindStringNamed(':inReplyToJson', Json.stringify(message.inReplyTo))
 						.bindStringNamed(':referencesJson', Json.stringify(message.references))
-						.bindStringNamed(':sentAt', message.sentAt)
+						.bindFloatNamed(':sentAt', sentAt.toTime())
+						.bindStringNamed(':receivedAt', message.receivedAt)
 						.bindStringNamed(':headersJson', Json.stringify(message.headers))
 						.bindStringNamed(':blobId', message.blobId)
 						.bindStringNamed(':jmapId', message.id)
@@ -226,9 +247,6 @@ class Mailstore {
 							.executeStatement();
 				}
 			});
-
-			if (finished)
-				break;
 		}
 	}
 
@@ -261,14 +279,16 @@ class Mailstore {
 				if (responseCode != 200)
 					throw 'Bad response for blob fetch: ${data.toString()}';
 
-				progressBar.redraw(count, total);
 				count++;
+				progressBar.redraw(count, total);
 				var blobZ = Compress.run(data, 9);
 
-				db.sqlStatement('UPDATE messages SET blobZ = :blobZ WHERE jmapId = :jmapId')
-					.bindStringNamed(":jmapId", req.jmapId)
-					.bindBlobNamed(":blobZ", blobZ)
-					.executeStatement();
+				withoutTransaction(() -> {
+					db.sqlStatement('UPDATE messages SET blobZ = :blobZ WHERE jmapId = :jmapId')
+						.bindStringNamed(":jmapId", req.jmapId)
+						.bindBlobNamed(":blobZ", blobZ)
+						.executeStatement();
+				});
 
 				addTransfer();
 			}));
@@ -311,22 +331,40 @@ class Mailstore {
             ');
 
 			db.executeSql('
+				CREATE TABLE IF NOT EXISTS addresses (
+					addressId INTEGER NOT NULL PRIMARY KEY,
+					email TEXT UNIQUE,
+					name NULLABLE TEXT
+				)
+			');
+			db.executeSql('CREATE INDEX IF NOT EXISTS addressesByEmail ON addresses(email)');
+
+			db.executeSql('
 				CREATE TABLE IF NOT EXISTS messages (
 				 	rowid INTEGER PRIMARY KEY,
 					jmapId TEXT UNIQUE NOT NULL,
 					messageId TEXT,
-					senderJson TEXT,
+					senderId REFERENCES addresses(addressId),
 					inReplyToJson TEXT,
 					referencesJson TEXT,
-					sentAt TEXT,
+					sentAt INTEGER,
 					headersJson TEXT,
 					blobId TEXT,
 					blobZ BLOB,
 					downloaded INTEGER DEFAULT 0
 				)
             ');
+			db.executeSql('CREATE INDEX IF NOT EXISTS messagesByDownloaded ON messages(downloaded)');
 			db.executeSql('CREATE INDEX IF NOT EXISTS messagesByJmapId ON messages(jmapId)');
 			db.executeSql('CREATE INDEX IF NOT EXISTS messagesByMessageId ON messages(messageId)');
+			db.executeSql('CREATE INDEX IF NOT EXISTS messagesBySentAt ON messages(sentAt)');
+			db.executeSql('CREATE INDEX IF NOT EXISTS messagesByReceivedAt ON messages(receivedAt)');
+
+			db.executeSql('
+				CREATE TABLE IF NOT EXISTS selected (
+					jmapId REFERENCES messages(jmapId) ON DELETE CASCADE DEFERRABLE
+				)
+			');
 
 			db.executeSql('
 				CREATE TABLE IF NOT EXISTS labels (
@@ -355,15 +393,6 @@ class Mailstore {
 				END
 			');
 
-			db.executeSql('
-				CREATE TABLE IF NOT EXISTS addresses (
-					addressId INTEGER NOT NULL PRIMARY KEY,
-					email TEXT UNIQUE,
-					name NULLABLE TEXT
-				)
-			');
-			db.executeSql('CREATE INDEX IF NOT EXISTS addressesByEmail ON addresses(email)');
-
 			for (kind in ["from", "to", "cc", "bcc"]) {
 				db.executeSql('
 					CREATE TABLE IF NOT EXISTS ${kind}Map (
@@ -375,6 +404,9 @@ class Mailstore {
 			}
 		});
 	}
+
+	public function query(sql:String):SqliteStatement
+		return db.sqlStatement(sql);
 
 	public function setVariable(name:String, value:String):Void {
 		db.sqlStatement('INSERT OR REPLACE INTO variables (name, value) VALUES (?, ?)')
@@ -400,18 +432,42 @@ class Mailstore {
 		return map;
 	}
 
+	public function withoutTransaction<T>(callback:() -> T):T {
+		while (true) {
+			try {
+				return callback();
+			} catch (e:SqliteException) {
+				if (e.code != Sqlite3.SQLITE_BUSY)
+					throw e;
+			}
+			trace("database busy, retrying");
+			Sys.sleep(0.1);
+		}
+	}
+
 	public function withTransaction<T>(callback:() -> T):T {
-		db.executeSql("BEGIN");
-		try {
-			var result = callback();
-			db.executeSql("COMMIT");
-			return result;
-		} catch (e:Exception) {
-			trace("caught exception from within SQL callback!");
-			db.executeSql("ROLLBACK");
-			trace(e);
-			trace(e.details());
-			throw e;
+		while (true) {
+			db.executeSql("BEGIN");
+			try {
+				var result = callback();
+				db.executeSql("COMMIT");
+				return result;
+			} catch (e:SqliteException) {
+				db.executeSql("ROLLBACK");
+				if (e.code != Sqlite3.SQLITE_BUSY) {
+					trace(e);
+					trace(e.details());
+					throw e;
+				}
+			} catch (e:Exception) {
+				trace("caught exception from within SQL callback!");
+				db.executeSql("ROLLBACK");
+				trace(e);
+				trace(e.details());
+				throw e;
+			}
+			trace("database busy, retrying transaction");
+			Sys.sleep(0.1);
 		}
 	}
 }

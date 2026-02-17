@@ -15,3 +15,9 @@
 
 --main Main
 --cpp out
+--debug
+-D debug
+--next
+
+--main Main
+--cpp out

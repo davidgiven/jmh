@@ -1,6 +1,8 @@
 import commands.InitCommand;
 import commands.SyncCommand;
 import commands.VarCommand;
+import commands.ListCommand;
+import commands.ExportCommand;
 import core.Mailstore;
 import tink.Cli;
 import tink.cli.Rest;
@@ -20,10 +22,19 @@ class CommandHandler {
 		new SyncCommand(database).run();
 	}
 
+	@:command
+	public function list() {
+		new ListCommand(database).run();
+	}
+
+	@:command
+	public function export(rest: Rest<String>) {
+		new ExportCommand(database).run.bind(rest.asArray())();
+	}
+
 	@:command("var")
 	public function varCmd(rest:Rest<String>){
-		var run = new VarCommand(database).run.bind(rest.asArray());
-		run();
+		new VarCommand(database).run.bind(rest.asArray())();
 	}
 
 	@:defaultCommand
