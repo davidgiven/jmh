@@ -40,6 +40,8 @@ class Mailstore {
 
 		trace('connecting to server');
 		connect();
+		trace('fetching labels');
+		syncLabels();
 		trace('fetching list of new/changed messages');
 		try {
 			while (true) {
@@ -69,6 +71,48 @@ class Mailstore {
 
 		syncSkeletons();
 		syncBlobs();
+	}
+
+	private function syncLabels() {
+		var res = api.mailboxGet({
+			properties: ["id", "name", "parentId"]
+		});
+		trace('seen ${res.list.length} labels');
+
+		var mailboxDatas = new Map<String, MailboxData>();
+		var mailboxDatasByName = new Map<String, MailboxData>();
+
+		for (mailbox in res.list) {
+			mailboxDatas[mailbox.id] = mailbox;
+		}
+
+		for (id => mailbox in mailboxDatas) {
+			var name = mailbox.name;
+			if (mailbox.parentId != null) {
+				var p = mailboxDatas[mailbox.parentId];
+				while (true) {
+					name = p.name + "/" + name;
+					if (p.parentId == null)
+						break;
+					p = mailboxDatas[p.parentId];
+				}
+			}
+			mailboxDatasByName[name] = mailbox;
+		}
+
+		var addLabelStmt = db.sqlStatement('
+					INSERT INTO labels (labelId, parentLabelId, name) VALUES (:labelId, :parentLabelId, :name)
+					ON CONFLICT(labelId) DO
+						UPDATE SET name = :name, parentLabelId = :parentLabelId
+					');
+		withTransaction(() -> {
+			for (name => mailbox in mailboxDatasByName)
+				addLabelStmt.reset()
+					.bindStringNamed(":labelId", mailbox.id)
+					.bindStringNamed(":parentLabelId", mailbox.parentId)
+					.bindStringNamed(":name", name)
+					.executeStatement();
+		});
 	}
 
 	private function initialSync() {
@@ -369,6 +413,7 @@ class Mailstore {
 			db.executeSql('
 				CREATE TABLE IF NOT EXISTS labels (
 					labelId TEXT PRIMARY KEY,
+					parentLabelId TEXT,
 					name TEXT UNIQUE
 				)
             ');

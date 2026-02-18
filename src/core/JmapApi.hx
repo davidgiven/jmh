@@ -132,22 +132,18 @@ class JmapApi {
 		}
 	}
 
-	public function mailboxGet(properties:Null<Array<String>> = null):MailboxGetResponse {
+	public function mailboxGet(params:Dynamic):MailboxGetResponse {
+		params.accountId = accountId;
+
 		var res = httpGetPost(session.apiUrl, {
 			"using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
 			methodCalls: [
 				([
-					"Mailbox/get",
-					{
-						accountId: accountId,
-						ids: null,
-						properties: properties
-					},
-					""
+					"Mailbox/get",params,""
 				] : Array<Dynamic>)
 			]
 		});
-
+		checkError(res);
 		return res.methodResponses[0][1];
 	}
 
