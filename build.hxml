@@ -1,0 +1,23 @@
+--class-path src
+--dce full
+--library thx.core
+--library scopes
+--library tink_cli
+
+--each
+
+--interp
+--class-path tests
+--library utest
+--main Tests
+--debug
+--next
+
+--main Main
+--cpp .obj
+--debug
+-D debug
+--next
+
+--main Main
+--cpp .obj
