@@ -14,10 +14,10 @@
 --next
 
 --main Main
---cpp out
+--cpp .obj
 --debug
 -D debug
 --next
 
 --main Main
---cpp out
+--cpp .obj
