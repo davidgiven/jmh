@@ -12,8 +12,9 @@ import sys.io.File;
 import thx.DateTime;
 import thx.DateTimeUtc;
 
-using core.Utils;
 using StringTools;
+using core.Utils;
+using thx.Iterators;
 
 class ExportCommand extends AbstractCommand {
 	public function runImpl(...args:String) {
@@ -34,9 +35,10 @@ class ExportCommand extends AbstractCommand {
 		var fileOutput = File.write("out.mbox");
 		var bigMessages = mailstore.query('
                 SELECT 
+					jmapId,
                     (SELECT email
                     FROM addresses
-                    WHERE addresses.addressId == messages.senderId
+                    WHERE addresses.addressId = messages.senderId
                     ) AS email,
                     sentAt,
                     messageId,
@@ -46,6 +48,17 @@ class ExportCommand extends AbstractCommand {
                 ORDER BY sentAt ASC
             ')
 			.executeQuery();
+
+		var getLabelsStmt = mailstore.query('
+				SELECT
+					(SELECT name
+					 FROM labels
+					 WHERE labels.labelId = labelMap.labelId
+					) AS name
+				FROM labelMap
+				WHERE jmapId = :jmapId
+				ORDER BY name ASC
+			');
 
 		function writeCr() {
 			fileOutput.writeString("\n");
@@ -62,6 +75,7 @@ class ExportCommand extends AbstractCommand {
 		for (i in bigMessages) {
 			progressBar.redraw(count++, allMessages);
 
+			var jmapId = i.get("jmapId").toString();
 			var email = i.get("email").toString();
 			var sentAt = DateTimeUtc.fromTime(i.get("sentAt").toFloat());
 			var blobz = i.get("blobZ").toBlob();
@@ -69,11 +83,13 @@ class ExportCommand extends AbstractCommand {
 			var blob = Uncompress.run(blobz);
 			var content = findContent(blob);
 
+			var labels = getLabelsStmt.reset().bindStringNamed(":jmapId",jmapId).executeQuery().map(i -> i.get("name").toString());
+
 			writeLine('From $email ${sentAt.toCTime()}');
 			for (h in headers) {
 				var lname = h.name.toLowerCase();
 				/* We'll correct this later */
-				if (lname == "content-length")
+				if ((lname == "content-length") || (lname == "x-jmh-labels"))
 					continue;
 				/* Drop malformed 'From ' lines (note: not 'From: ') */
 				if (lname.startsWith("from "))
@@ -84,6 +100,10 @@ class ExportCommand extends AbstractCommand {
 				fileOutput.writeString(h.value);
 				writeCr();
 			}
+			fileOutput.writeString('X-JMH-Labels:');
+			fileOutput.writeString(labels.join(','));
+			fileOutput.writeString('\n');
+
 			fileOutput.writeString('Content-Length:${content.length}\n\n');
 			fileOutput.writeFullBytes(content, 0, content.length);
 			writeCr();

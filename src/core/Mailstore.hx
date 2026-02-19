@@ -165,6 +165,9 @@ class Mailstore {
 						(SELECT rowId FROM messages WHERE jmapId = :jmapId),
 						:subject, :textBody)
 					');
+		var removeLabelMapStmt = db.sqlStatement('
+					DELETE FROM labelMap WHERE jmapId = :jmapId
+					');
 		var addLabelMapStmt = db.sqlStatement('
 					INSERT INTO labelMap (jmapId, labelId) VALUES (:jmapId, :labelId)
 					');
@@ -197,6 +200,7 @@ class Mailstore {
 					"bodyValues",
 					"cc",
 					"from",
+					"header:Date",
 					"headers",
 					"inReplyTo",
 					"mailboxIds",
@@ -204,7 +208,6 @@ class Mailstore {
 					"receivedAt",
 					"references",
 					"sender",
-					"header:Date",
 					"sentAt",
 					"subject",
 					"textBody",
@@ -284,6 +287,7 @@ class Mailstore {
 					addAddresses(message.id, "cc", message.cc);
 					addAddresses(message.id, "bcc", message.bcc);
 
+					removeLabelMapStmt.reset().bindStringNamed(":jmapId", message.id).executeStatement();
 					for (mailboxId => _ in (message.mailboxIds : DynamicAccess<Dynamic>))
 						addLabelMapStmt.reset()
 							.bindStringNamed(":jmapId", message.id)
