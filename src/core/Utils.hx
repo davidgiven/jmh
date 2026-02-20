@@ -6,6 +6,7 @@ import thx.Time;
 import thx.Error;
 import haxe.io.Input;
 import haxe.io.Eof;
+import haxe.io.BytesData;
 
 using StringTools;
 
@@ -61,7 +62,8 @@ class Utils {
 			if (tzsign == "-")
 				tzoffset = -tzoffset;
 
-			return DateTime.create(year, month, day, hour, minute, second, 0, tzoffset).utc;
+			var d:DateTime = DateTime.create(year, month, day, hour, minute, second, 0, tzoffset);
+			return d.utc;
 		}
 
 		pattern = ~/^[^,]*,\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+):(\d+):(\d+)Z?/;
@@ -134,4 +136,14 @@ class Utils {
 			}
 		}
 	};
+
+	public static function indexOf(bytes:BytesData, value:Int, pos:Int = 0) {
+		var length = bytes.length;
+		while (pos != length) {
+			if (bytes[pos] == value)
+				return pos;
+			pos++;
+		}
+		return -1;
+	}
 }

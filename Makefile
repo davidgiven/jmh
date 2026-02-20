@@ -16,11 +16,11 @@ all: jmh
 clean:
 	rm -rf $(OBJ) .haxelib
 
-jmh: $(OBJ)/build
+jmh: $(OBJ)/Main
 	cp $(OBJ)/Main-debug $@-debug
 	cp $(OBJ)/Main $@
 
-$(OBJ)/build: build.hxml .haxelib $(SRCS)
+$(OBJ)/Main: build.hxml .haxelib $(SRCS)
 	haxe build.hxml
 	touch $@
 

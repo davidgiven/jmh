@@ -11,6 +11,7 @@ import haxe.zip.Uncompress;
 import sys.io.File;
 import thx.DateTime;
 import thx.DateTimeUtc;
+import core.Message;
 
 using StringTools;
 using core.Utils;

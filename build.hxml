@@ -3,6 +3,8 @@
 --library thx.core
 --library scopes
 --library tink_cli
+-w -WDeprecatedEnumAbstract
+-w -WDeprecated
 
 --each
 
